@@ -148,6 +148,10 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   replies_on: "1",               // read texts sent back to the Mailbox number
   school_feed_url: "webcal://amherstviewps.limestone.on.ca/api/v1/feed", // school calendar, re-checked nightly
   school_feed_others: "check",   // other school events (meetings, webinars): check = ask in Check · skip = ignore
+  pool_on: "1",                  // keep the drop-in swim schedule on its own calendar
+  pool_page_url: "https://www.loyalist.ca/explore-and-play/recreation/aquatics-and-swimming/drop-in-swimming-programs/",
+  pool_calendar: "Pool",         // iCloud calendar for swims (make it and share it, like Kids)
+  pool_types: "public,parent,tot,leisure,toonie", // which sessions count as family swims
 };
 
 export function getSetting(key: string): string {

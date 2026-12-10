@@ -9,6 +9,7 @@ import { approve, reject, setDone, setDriver } from "./pipeline.js";
 import { answer } from "./extract.js";
 import { eventTitle, occurrences } from "./calendar.js";
 import { log, errMsg } from "./log.js";
+import { poolContext } from "./pool.js";
 
 const getItem = (id: number) => db.prepare("SELECT * FROM items WHERE id = ?").get(id) as ItemRow | undefined;
 const fmt = (d: string) => DateTime.fromISO(d).toFormat("ccc LLL d");
@@ -43,7 +44,8 @@ function scheduleContext(): string {
   }
   lines.sort();
   const todos = openTodos().map((i) => `- ${eventTitle(i)} due ${i.date}${i.amount ? " " + i.amount : ""}`);
-  return (lines.join("\n") || "(nothing scheduled)") + "\n\nNot done yet:\n" + (todos.join("\n") || "(none)");
+  const pool = poolContext();
+  return (lines.join("\n") || "(nothing scheduled)") + "\n\nNot done yet:\n" + (todos.join("\n") || "(none)") + (pool ? "\n\nFamily swims at the pool (drop-in):\n" + pool : "");
 }
 
 /** Work out what a text means and do it. Returns the reply. */

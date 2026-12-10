@@ -8,6 +8,7 @@ import { dailyDigest, weeklyDigest, morningText } from "./digest.js";
 import { pollReplies } from "./replies.js";
 import { eventTitle } from "./calendar.js";
 import { syncSchoolFeed } from "./schoolyear.js";
+import { syncPool } from "./pool.js";
 import { log, errMsg } from "./log.js";
 
 let mailBusy = false;
@@ -52,6 +53,7 @@ export async function minute() {
     scheduled();
     registrations();
     await schoolFeed();
+    await poolSchedule();
     await flush();
   } catch (e) {
     log("scheduler", "minute failed:", errMsg(e));
@@ -100,6 +102,21 @@ async function schoolFeed() {
     setSetting("last_feed_sync", new Date(Date.now() - 19 * 3600_000).toISOString());
     setSetting("last_feed_error", errMsg(e));
     log("school", "calendar sync failed:", errMsg(e));
+  }
+}
+
+/** Look at the drop-in swim page about once a day; re-read the schedule only when it changes. */
+async function poolSchedule() {
+  if (getSetting("pool_on") !== "1") return;
+  const last = getSetting("pool_last_check");
+  if (last && Date.now() - new Date(last).getTime() < 20 * 3600_000) return;
+  try {
+    await syncPool();
+    setSetting("pool_error", "");
+  } catch (e) {
+    setSetting("pool_last_check", new Date(Date.now() - 19 * 3600_000).toISOString()); // retry in ~1h
+    setSetting("pool_error", errMsg(e));
+    log("pool", "schedule check failed:", errMsg(e));
   }
 }
 

@@ -6,10 +6,12 @@ import { db, type ItemRow, type EmailRow } from "./db.js";
 import { log } from "./log.js";
 
 type Client = Awaited<ReturnType<typeof createDAVClient>>;
-let cached: { client: Client; calendar: DAVCalendar } | null = null;
+const cache = new Map<string, { client: Client; calendar: DAVCalendar }>();
 
-async function connect() {
-  if (cached) return cached;
+/** Log in to iCloud and find a calendar by name (the Kids calendar unless told otherwise). */
+export async function connect(name = config.caldav.calendar) {
+  const hit = cache.get(name.toLowerCase());
+  if (hit) return hit;
   const client = await createDAVClient({
     serverUrl: config.caldav.url,
     credentials: { username: config.caldav.user, password: config.caldav.password },
@@ -17,15 +19,39 @@ async function connect() {
     defaultAccountType: "caldav",
   });
   const calendars = await client.fetchCalendars();
-  const want = config.caldav.calendar.toLowerCase();
+  const want = name.toLowerCase();
   const calendar = calendars.find((c) => String(c.displayName ?? "").toLowerCase() === want);
   if (!calendar) {
     const names = calendars.map((c) => c.displayName).filter(Boolean).join(", ");
-    throw new Error(`No calendar named "${config.caldav.calendar}". Found: ${names || "none"}`);
+    throw new Error(`No calendar named "${name}". Found: ${names || "none"}`);
   }
-  cached = { client, calendar };
-  return cached;
+  const out = { client, calendar };
+  cache.set(want, out);
+  return out;
 }
+
+/** Write a ready-made .ics to a named calendar. Returns its URL. */
+export async function putIcs(calendarName: string, uid: string, ics: string): Promise<string> {
+  if (config.dryRun || !has.calendar()) {
+    log("calendar", config.dryRun ? "DRY RUN" : "not set up", `→ ${calendarName}:`, ics.match(/SUMMARY:(.*)/)?.[1], ics.match(/RRULE:(.*)/)?.[1] ?? "");
+    return "dry-run";
+  }
+  const { client, calendar } = await connect(calendarName);
+  const filename = `${uid.split("@")[0]}.ics`;
+  const res = await client.createCalendarObject({ calendar, filename, iCalString: ics });
+  if (!res.ok) throw new Error(`calendar write failed: ${res.status} ${res.statusText}`);
+  return new URL(filename, calendar.url.endsWith("/") ? calendar.url : calendar.url + "/").toString();
+}
+
+export async function deleteUrl(calendarName: string, url: string) {
+  if (!url || url === "dry-run" || config.dryRun || !has.calendar()) return;
+  const { client } = await connect(calendarName);
+  const res = await client.deleteCalendarObject({ calendarObject: { url } });
+  if (!res.ok && res.status !== 404) throw new Error(`calendar delete failed: ${res.status}`);
+}
+
+export const icsText = esc;
+export const icsFold = fold;
 
 export async function listCalendars(): Promise<string[]> {
   const client = await createDAVClient({

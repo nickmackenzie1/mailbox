@@ -332,7 +332,9 @@ async function openMail(id) {
 
 // ── Setup
 async function renderSetup() {
-  const [s, kids, settings, texts, rules, inbound] = await Promise.all([api("/status"), api("/kids"), api("/settings"), api("/messages"), api("/rules"), api("/inbound")]);
+  const [s, kids, settings, texts, rules, inbound, pool] = await Promise.all([api("/status"), api("/kids"), api("/settings"), api("/messages"), api("/rules"), api("/inbound"), api("/pool")]);
+  const poolOn = pool.filter((p) => p.on_calendar);
+  const poolDays = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const v = (ok, text, off = "not set up") => `<div class="v ${ok ? "ok" : "off"}">${esc(ok ? text : off)}</div>`;
   const check = (name, label) => `<label class="check"><input type="checkbox" name="${name}" ${settings[name] === "1" ? "checked" : ""}> ${label}</label>`;
   const time = (name, label) => `<div><label>${label}</label><input type="time" name="${name}" value="${esc(settings[name])}"></div>`;
@@ -365,6 +367,21 @@ async function renderSetup() {
       <p class="hint">${settings.last_feed_sync ? `Last checked ${esc(new Date(settings.last_feed_sync).toLocaleString())}` : "Not checked yet."}${settings.last_feed_error ? ` · Last problem: ${esc(settings.last_feed_error)}` : ""}</p>
       <div class="row center"><button class="btn" id="syUpload">Upload .ics or PDF</button><button class="btn ghost" id="ldsb">Built-in LDSB 2026–27</button></div>
       <input type="file" id="syFile" accept=".ics,.pdf,image/*,text/calendar" hidden>
+    </div>
+
+    <h2 class="section-title">Pool</h2>
+    <div class="card">
+      <p class="meta" style="text-align:center">Family drop-in swims from the township's schedule go on their own iCloud calendar, so you can show or hide them on your phones. The page is checked daily, and a new season's schedule is read automatically (by Claude, since it's a picture).</p>
+      ${check("pool_on", "Keep the swim schedule on a calendar")}
+      <div class="two">
+        <div><label>Calendar</label><input type="text" id="poolCal" value="${esc(settings.pool_calendar)}"></div>
+        <div><label>Which swims (comma list)</label><input type="text" id="poolTypes" value="${esc(settings.pool_types)}"></div>
+      </div>
+      <label>Schedule page</label><input type="text" id="poolPage" value="${esc(settings.pool_page_url)}">
+      <p class="hint">${settings.pool_last_check ? `Last checked ${esc(new Date(settings.pool_last_check).toLocaleString())}` : "Not checked yet."}${settings.pool_error ? ` · Last problem: ${esc(settings.pool_error)}` : ""}${pool.length ? ` · ${esc(pool[0].season_start)} to ${esc(pool[0].season_end)}` : ""}</p>
+      ${poolOn.length ? `<div class="meta" style="line-height:1.8">${poolOn.map((p) => `<b>${poolDays[p.weekday]}</b> ${niceTime(p.start_time)}–${niceTime(p.end_time)} ${esc(p.type)}${p.note ? ` (${esc(p.note)})` : ""}`).join("<br>")}</div>` : ""}
+      <div class="row center"><button class="btn primary" id="poolSync">Read the schedule now</button><button class="btn" id="poolUpload">Upload a schedule picture</button></div>
+      <input type="file" id="poolFile" accept="image/*,.pdf" hidden>
     </div>
 
     <h2 class="section-title">Who gets texts</h2>
@@ -434,6 +451,15 @@ async function renderSetup() {
     await api("/settings", { method: "PUT", body: { school_feed_url: $("#feedUrl").value, school_feed_others: $("#feedOthers").value } });
     return api("/school-year/sync", { body: {} });
   }, (r) => `School calendar: ${r.added} added, ${r.moved} moved, ${r.toCheck} to check${r.errors?.length ? `, ${r.errors.length} problems` : ""}`);
+  const savePool = () => api("/settings", { method: "PUT", body: { pool_calendar: $("#poolCal").value, pool_types: $("#poolTypes").value, pool_page_url: $("#poolPage").value } });
+  $("#poolSync").onclick = () => act(async () => { await savePool(); toast("Reading the schedule… about a minute"); return api("/pool/sync", { body: {} }); },
+    (r) => `${r.added} family swims on the “${$("#poolCal").value}” calendar (${r.season})`);
+  $("#poolUpload").onclick = () => $("#poolFile").click();
+  $("#poolFile").onchange = () => {
+    const f = $("#poolFile").files[0];
+    if (f) act(async () => { await savePool(); toast("Reading the schedule…"); return api("/pool/upload", { raw: await f.arrayBuffer(), headers: { "Content-Type": f.type || "image/jpeg" } }); }, (r) => `${r.added} family swims added (${r.season})`);
+  };
+  $("[name=pool_on]").onchange = (e) => act(() => api("/settings", { method: "PUT", body: { pool_on: e.target.checked ? "1" : "0" } }), "Saved");
   $("#feedOthers").onchange = (e) => act(() => api("/settings", { method: "PUT", body: { school_feed_others: e.target.value } }), "Saved");
   $("#ldsb").onclick = () => act(() => api("/school-year/ldsb-2026-27", { body: {} }), (r) => `Added ${r.added} school-year dates${r.errors?.length ? ` (${r.errors.length} problems)` : ""}`);
   $("#syUpload").onclick = () => $("#syFile").click();

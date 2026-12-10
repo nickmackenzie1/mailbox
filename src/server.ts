@@ -14,6 +14,7 @@ import { listCalendars } from "./calendar.js";
 import { queue, flush } from "./sms.js";
 import { dailyDigest, weeklyDigest } from "./digest.js";
 import { LDSB_2026_27 } from "./seed/ldsb-2026-27.js";
+import { syncPool, syncPoolFromUpload } from "./pool.js";
 import { tick, status as schedStatus } from "./scheduler.js";
 import { errMsg } from "./log.js";
 
@@ -186,6 +187,18 @@ export function createServer() {
     });
     return { id: await ingest(await parseRaw(raw), "school-year") };
   }));
+
+  // ── Pool (drop-in swim schedule)
+  app.get("/api/pool", h(() => db.prepare("SELECT * FROM pool_sessions ORDER BY weekday, start_time").all()));
+  app.post("/api/pool/sync", h(async () => {
+    const r = await syncPool(true);
+    if (!r) throw new Error("no swim page set");
+    setSetting("pool_error", "");
+    return r;
+  }));
+  app.post("/api/pool/upload", express.raw({ type: () => true, limit: "30mb" }), h(async (req) =>
+    syncPoolFromUpload(req.body as Buffer, String(req.headers["content-type"] ?? "image/jpeg")),
+  ));
 
   // ── People who get texts
   app.get("/api/recipients", h(() =>

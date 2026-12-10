@@ -51,6 +51,7 @@ school / team / program emails
   - Other school events, like SAC meetings and webinars, go to Check (or are ignored, if you choose that).
 
   You can also upload an `.ics` file or a board PDF, and there's a built-in 2026–27 list as a fallback. Weekly things like skating become one repeating event.
+- **Pool.** The family drop-in swims (Public, Toonie, Parent & Tot, Leisure) from Loyalist Township's schedule go on their own "Pool" calendar as weekly events, with the pre-register link. The page is checked daily, and when a new season's schedule goes up, Claude reads the picture and the calendar is redone. You can also ask by text: "when's public swim Saturday?"
 - **Who's taking them.** Tap a name on an event, or text `ME 9`. If someone adds their own iCloud login in Setup (read-only), Mailbox warns when the driver is busy then, or when everyone is.
 
 ## Setup (one time)
@@ -64,7 +65,7 @@ school / team / program emails
 4. Give the Mailbox address directly to coaches and programs that take a second contact email.
 
 ### 2. The calendar (iCloud)
-1. On your iPhone, in Calendar, go to *Calendars → Add Calendar*. Name it **Kids**, then tap ⓘ → *Add Person* → your wife. She accepts, and it's on her phone too.
+1. On your iPhone, in Calendar, go to *Calendars → Add Calendar*. Name it **Kids**, then tap ⓘ → *Add Person* → your wife. She accepts, and it's on her phone too. Do the same for a second calendar called **Pool**, for the swim schedule.
 2. At account.apple.com → *Sign-In and Security* → *App-Specific Passwords*, make one called "Mailbox". Put your Apple ID email in `CALDAV_USER` and that password in `CALDAV_PASSWORD`.
 3. After it's running: **Setup → Find my calendars** should list "Kids".
 
