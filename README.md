@@ -64,10 +64,7 @@ Mailbox reaches Ollama through `host.containers.internal:11434`, the same way yo
 2. In Arcane, create a project called **mailbox** from `compose.yaml` and put the `.env` contents in its env file.
 3. Open the port for your phones and PC: `firewall-cmd --permanent --add-port=8686/tcp && firewall-cmd --reload`
 4. Make sure containers come back after a reboot: `systemctl --user enable --now podman-restart.service`. This handles containers with `restart: always`.
-mkdir -p /volume1/docker/mailbox && cd /volume1/docker/mailbox
-# copy compose.yaml here, and .env.example as .env, then fill it in
-docker compose up -d
-```
+
 Open `http://192.168.4.25:8686` (or add `mailbox.mackenzie.house` to Caddy). In **Setup**, add the kids (name plus school, grade, teacher, teams), add both phones, and send a test text.
 
 Leave `DRY_RUN=1` for the first few days. Everything still gets read and shows up in the app, but nothing touches the calendar and texts are only logged. When the results look right, set `DRY_RUN=0` and restart.
