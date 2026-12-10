@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#0b0b0b"/>
+  <g id="m">
+    <!-- mailbox body -->
+    <path d="M14 30a10 10 0 0 1 10-10h18a10 10 0 0 1 10 10v16H14z" fill="none" stroke="#f2efe8" stroke-width="3.5" stroke-linejoin="round"/>
+    <path d="M24 20a10 10 0 0 1 10 10v16" fill="none" stroke="#f2efe8" stroke-width="3.5"/>
+    <!-- post -->
+    <path d="M32 46v10" stroke="#f2efe8" stroke-width="3.5"/>
+    <!-- flag up: something's in -->
+    <path d="M44 30V12h8v6h-8" fill="#ff6a13" stroke="#ff6a13" stroke-width="3" stroke-linejoin="round"/>
+  </g>
+</svg>

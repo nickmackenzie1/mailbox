@@ -1,0 +1,14 @@
+# Mailbox — runs on the Synology (always on). Put your secrets in .env next to this file.
+services:
+  mailbox:
+    image: ghcr.io/nickmackenzie1/mailbox:latest
+    container_name: mailbox
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: America/Toronto
+      DATA_DIR: /data
+    ports:
+      - "8686:8686"
+    volumes:
+      - ./data:/data

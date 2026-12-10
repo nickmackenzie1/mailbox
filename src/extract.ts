@@ -1,0 +1,263 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { DateTime } from "luxon";
+import { extractText, getDocumentProxy } from "unpdf";
+import { config } from "./config.js";
+import type { IncomingEmail } from "./mail.js";
+import type { Kid } from "./db.js";
+
+export type ExtractedItem = {
+  kind: "event" | "deadline" | "payment" | "form" | "bring" | "info";
+  title: string;
+  kid: string | null;
+  date: string | null;
+  start_time: string | null;
+  end_date: string | null;
+  end_time: string | null;
+  location: string | null;
+  notes: string | null;
+  amount: string | null;
+  confidence: number;
+  same_as: number | null;
+};
+
+export type Extraction = {
+  relevant: boolean;
+  summary: string;
+  kids: string[];
+  category: "school" | "sports" | "program" | "health" | "daycare" | "other";
+  urgency: "none" | "soon" | "urgent";
+  alert_text: string | null;
+  items: ExtractedItem[];
+};
+
+export type KnownItem = { id: number; title: string; kid: string | null; date: string | null; start_time: string | null; location: string | null };
+export type UsedAttachment = { filename: string; contentType: string; size: number; used: boolean; note?: string };
+
+// ─── The answer format (shared by both engines) ────────────────────────────────
+
+const ITEM_SCHEMA = {
+  type: "object",
+  required: ["kind", "title", "kid", "date", "start_time", "end_date", "end_time", "location", "notes", "amount", "confidence", "same_as"],
+  properties: {
+    kind: { type: "string", enum: ["event", "deadline", "payment", "form", "bring", "info"], description: "event = something to attend or that happens (game, PA day, picture day, concert). deadline/form/payment = something due. bring = something to send with the kid on a day. info = undated but worth knowing." },
+    title: { type: "string", description: "Short calendar title without the kid's name, e.g. 'Picture day', 'Swim lesson', 'Field trip form due'." },
+    kid: { type: ["string", "null"] },
+    date: { type: ["string", "null"], description: "YYYY-MM-DD. Resolve relative dates ('this Friday') against the email's sent date. Null if unknown." },
+    start_time: { type: ["string", "null"], description: "HH:MM 24h local time, or null for all-day / unknown." },
+    end_date: { type: ["string", "null"], description: "YYYY-MM-DD for multi-day things, else null." },
+    end_time: { type: ["string", "null"], description: "HH:MM 24h, or null." },
+    location: { type: ["string", "null"] },
+    notes: { type: ["string", "null"], description: "Practical details for the calendar note: what to bring, cost, who to contact, links. Keep it short." },
+    amount: { type: ["string", "null"], description: "Money owed, e.g. '$12.00'." },
+    confidence: { type: "number", description: "0–1. How sure you are that the date, time and kid are right. Below 0.8 if anything is guessed, ambiguous, 'tentative' or 'TBD'." },
+    same_as: { type: ["integer", "null"], description: "If this is the same thing as one of the already-known items listed in the prompt (a reminder or an update), that item's id. Otherwise null." },
+  },
+};
+
+export const SCHEMA = {
+  type: "object",
+  required: ["relevant", "summary", "kids", "category", "urgency", "alert_text", "items"],
+  properties: {
+    relevant: { type: "boolean", description: "False for ads, fundraising spam, generic newsletters with nothing the parents need to do or attend, and anything not about the kids' school, programs, sports, health or care." },
+    summary: { type: "string", description: "One or two plain sentences a busy parent can read in five seconds. Lead with what matters (what, when, what to do)." },
+    kids: { type: "array", items: { type: "string" }, description: "Which of the family's kids this is about, by first name as given in the profile. Empty if it's for everyone or unclear." },
+    category: { type: "string", enum: ["school", "sports", "program", "health", "daycare", "other"] },
+    urgency: { type: "string", enum: ["none", "soon", "urgent"], description: "urgent = needs action or attendance within ~48 hours, or a cancellation/change for today or tomorrow. soon = action needed within about a week. none = everything else." },
+    alert_text: { type: ["string", "null"], description: "If urgency is soon or urgent: a text message under 280 characters, first names only, no greeting, e.g. 'Mia: pizza lunch form + $12 due Fri. Swim moved to 6:15 Thu.' Otherwise null." },
+    items: { type: "array", items: ITEM_SCHEMA, description: "Every concrete thing with a date. Leave out vague or undated things unless they need action (then use kind 'info' with no date)." },
+  },
+};
+
+const SYSTEM = `You read emails sent to two busy parents from their kids' schools, daycare, programs, sports teams and doctors. They forwarded these to you so they don't have to read them.
+Pull out everything they'd put on a calendar or need to act on, and nothing else. Never invent a date, time, place or amount: if the email doesn't say, leave it null and lower the confidence.
+Emails are often forwarded — the real sender and content are in the forwarded part. Attachments (PDF newsletters, flyers) count as part of the email.`;
+
+// ─── Getting the email ready ───────────────────────────────────────────────────
+
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
+type ImageType = (typeof IMAGE_TYPES)[number];
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+export type Prepared = {
+  pdfs: { filename: string; data: Buffer; text: string; scanned: boolean }[];
+  images: { filename: string; mediaType: ImageType; data: Buffer }[];
+  calendars: { filename: string; text: string }[];
+  used: UsedAttachment[];
+  /** True when something important can only be read by looking at it (image flyer, scanned PDF). */
+  needsVision: boolean;
+};
+
+export async function prepare(mail: IncomingEmail): Promise<Prepared> {
+  const p: Prepared = { pdfs: [], images: [], calendars: [], used: [], needsVision: false };
+  for (const a of mail.attachments) {
+    const size = a.content.length;
+    const base = { filename: a.filename, contentType: a.contentType, size };
+    if (size > MAX_ATTACHMENT_BYTES) {
+      p.used.push({ ...base, used: false, note: "too big" });
+    } else if (a.contentType === "application/pdf" || a.filename.toLowerCase().endsWith(".pdf")) {
+      let text = "";
+      try {
+        const doc = await getDocumentProxy(new Uint8Array(a.content));
+        text = (await extractText(doc, { mergePages: true })).text.trim();
+      } catch {
+        /* unreadable — treat as scanned */
+      }
+      const scanned = text.replace(/\s/g, "").length < 200;
+      if (scanned) p.needsVision = true;
+      p.pdfs.push({ filename: a.filename, data: a.content, text, scanned });
+      p.used.push({ ...base, used: true, note: scanned ? "scanned (no text)" : undefined });
+    } else if ((IMAGE_TYPES as readonly string[]).includes(a.contentType)) {
+      // tiny images are logos, signatures and tracking pixels
+      if (size > 15_000) {
+        p.images.push({ filename: a.filename, mediaType: a.contentType as ImageType, data: a.content });
+        p.used.push({ ...base, used: true });
+        p.needsVision = true;
+      } else p.used.push({ ...base, used: false, note: "logo/small image" });
+    } else if (a.contentType === "text/calendar" || a.filename.toLowerCase().endsWith(".ics")) {
+      p.calendars.push({ filename: a.filename, text: a.content.toString("utf8").slice(0, 20000) });
+      p.used.push({ ...base, used: true });
+    } else {
+      p.used.push({ ...base, used: false });
+    }
+  }
+  // A short email whose content is clearly "see attached" with only images to go on needs eyes.
+  return p;
+}
+
+function kidsProfile(kids: Kid[]): string {
+  if (!kids.length) return "No kids are set up yet — use whatever names the email gives.";
+  return kids.map((k) => `- ${k.name}${k.details ? `: ${k.details}` : ""}`).join("\n");
+}
+
+function knownList(known: KnownItem[]): string {
+  if (!known.length) return "(none)";
+  return known
+    .map((k) => `#${k.id} ${k.date ?? "no date"}${k.start_time ? " " + k.start_time : ""} — ${k.title}${k.kid ? ` (${k.kid})` : ""}${k.location ? ` @ ${k.location}` : ""}`)
+    .join("\n");
+}
+
+function emailText(mail: IncomingEmail, kids: Kid[], known: KnownItem[]) {
+  const sent = DateTime.fromISO(mail.receivedAt).setZone(config.tz);
+  const now = DateTime.now().setZone(config.tz);
+  return `Today is ${now.toFormat("cccc, LLLL d, yyyy")} (${config.tz}).
+This email was sent ${sent.toFormat("cccc, LLLL d, yyyy 'at' HH:mm")}.
+
+The family's kids:
+${kidsProfile(kids)}
+
+Things already on the family calendar from earlier emails (use same_as when this email is about one of them):
+${knownList(known)}
+
+From: ${mail.fromName ?? ""} <${mail.fromAddr ?? ""}>
+Subject: ${mail.subject}
+
+${mail.text.slice(0, 60000)}`;
+}
+
+// ─── Claude ────────────────────────────────────────────────────────────────────
+
+export async function withClaude(mail: IncomingEmail, prep: Prepared, kids: Kid[], known: KnownItem[]) {
+  const client = new Anthropic({ apiKey: config.anthropic.apiKey });
+  const blocks: Anthropic.ContentBlockParam[] = [];
+  for (const pdf of prep.pdfs) blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf.data.toString("base64") }, title: pdf.filename });
+  for (const img of prep.images) blocks.push({ type: "image", source: { type: "base64", media_type: img.mediaType, data: img.data.toString("base64") } });
+  for (const cal of prep.calendars) blocks.push({ type: "text", text: `Calendar attachment ${cal.filename}:\n${cal.text}` });
+  blocks.push({ type: "text", text: emailText(mail, kids, known) });
+
+  const res = await client.messages.create({
+    model: config.anthropic.model,
+    max_tokens: 4096,
+    system: SYSTEM + "\nRecord your answer with the record_email tool.",
+    tools: [{ name: "record_email", description: "Record what this email means for the family.", input_schema: SCHEMA as Anthropic.Tool.InputSchema }],
+    tool_choice: { type: "tool", name: "record_email" },
+    messages: [{ role: "user", content: blocks }],
+  });
+  const block = res.content.find((b) => b.type === "tool_use");
+  if (!block || block.type !== "tool_use") throw new Error("Claude didn't return a result");
+  return { result: normalize(block.input as Partial<Extraction>), tokensIn: res.usage.input_tokens, tokensOut: res.usage.output_tokens };
+}
+
+// ─── Local model on the box (Ollama) ───────────────────────────────────────────
+
+export async function ollamaUp(): Promise<boolean> {
+  try {
+    const res = await fetch(new URL("/api/tags", config.ollama.url), { signal: AbortSignal.timeout(4000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function withLocal(mail: IncomingEmail, prep: Prepared, kids: Kid[], known: KnownItem[]) {
+  let attachments = "";
+  for (const pdf of prep.pdfs) {
+    attachments += pdf.scanned
+      ? `\n\n[PDF attachment "${pdf.filename}" is a scan with no readable text — mention it in the summary and don't guess its contents.]`
+      : `\n\nPDF attachment "${pdf.filename}":\n${pdf.text.slice(0, 40000)}`;
+  }
+  for (const img of prep.images) attachments += `\n\n[Image attachment "${img.filename}" — you can't see it; don't guess what it says.]`;
+  for (const cal of prep.calendars) attachments += `\n\nCalendar attachment ${cal.filename}:\n${cal.text}`;
+
+  const res = await fetch(new URL("/api/chat", config.ollama.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    // First load of a big model off disk can take a while.
+    signal: AbortSignal.timeout(10 * 60 * 1000),
+    body: JSON.stringify({
+      model: config.ollama.model,
+      stream: false,
+      think: false,
+      keep_alive: "30m",
+      format: SCHEMA,
+      options: { num_ctx: config.ollama.numCtx, temperature: 0.2 },
+      messages: [
+        { role: "system", content: SYSTEM + "\nAnswer with JSON only, matching the given schema exactly." },
+        { role: "user", content: emailText(mail, kids, known) + attachments },
+      ],
+    }),
+  });
+  if (!res.ok) throw new Error(`Ollama said ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const json = (await res.json()) as { message?: { content?: string }; prompt_eval_count?: number; eval_count?: number };
+  const content = json.message?.content ?? "";
+  let parsed: Partial<Extraction>;
+  try {
+    parsed = JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  } catch {
+    throw new Error("local model returned something that isn't JSON");
+  }
+  return { result: normalize(parsed), tokensIn: json.prompt_eval_count ?? 0, tokensOut: json.eval_count ?? 0 };
+}
+
+// ─── Clean-up ──────────────────────────────────────────────────────────────────
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^\d{2}:\d{2}$/;
+
+/** Don't trust the shape blindly — clean up anything malformed so the rest of the app can. */
+export function normalize(x: Partial<Extraction>): Extraction {
+  const kinds = ["event", "deadline", "payment", "form", "bring", "info"];
+  return {
+    relevant: x.relevant !== false,
+    summary: String(x.summary ?? "").trim() || "(no summary)",
+    kids: Array.isArray(x.kids) ? x.kids.map(String) : [],
+    category: (["school", "sports", "program", "health", "daycare", "other"].includes(String(x.category)) ? x.category : "other") as Extraction["category"],
+    urgency: (["none", "soon", "urgent"].includes(String(x.urgency)) ? x.urgency : "none") as Extraction["urgency"],
+    alert_text: x.alert_text ? String(x.alert_text).slice(0, 320) : null,
+    items: (Array.isArray(x.items) ? x.items : [])
+      .filter((i) => i && i.title)
+      .map((i) => ({
+        kind: (kinds.includes(i.kind) ? i.kind : "info") as ExtractedItem["kind"],
+        title: String(i.title).slice(0, 200),
+        kid: i.kid ? String(i.kid) : null,
+        date: i.date && DATE.test(i.date) ? i.date : null,
+        start_time: i.start_time && TIME.test(i.start_time) ? i.start_time : null,
+        end_date: i.end_date && DATE.test(i.end_date) ? i.end_date : null,
+        end_time: i.end_time && TIME.test(i.end_time) ? i.end_time : null,
+        location: i.location ? String(i.location) : null,
+        notes: i.notes ? String(i.notes) : null,
+        amount: i.amount ? String(i.amount) : null,
+        confidence: Math.max(0, Math.min(1, Number(i.confidence) || 0)),
+        same_as: Number.isInteger(i.same_as) ? (i.same_as as number) : null,
+      })),
+  };
+}

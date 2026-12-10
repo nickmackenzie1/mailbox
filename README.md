@@ -1,0 +1,96 @@
+# Mailbox
+
+A room in the House. Mailbox reads the emails from the kids' schools, daycare, programs and sports. It puts the dates on a shared iCloud calendar and texts both parents when something needs doing.
+
+```
+school / team / program emails
+        │  (auto-forwarded from both our inboxes)
+        ▼
+  dedicated Gmail  ──IMAP──►  Mailbox (Synology)
+                                 │
+              ┌──────────────────┼───────────────────┐
+              ▼                  ▼                   ▼
+   local Qwen on the box    Claude (flyers,     "Check" list in the app
+   (most emails)            scans, unsure,      (anything it isn't sure of)
+                            box off >15 min)
+                                 │
+              ┌──────────────────┴───────────────────┐
+              ▼                                      ▼
+   iCloud "Kids" calendar                   Twilio texts to both phones
+   (shared, both iPhones)                   alerts · evening · week ahead
+```
+
+## What it does
+
+- **Reads every email** sent to its inbox, including PDF newsletters, flyer images and `.ics` invites. It writes a one-line summary, works out which kid the email is about, and pulls out events, deadlines, forms, payments and things to bring.
+- **Picks who reads it.** Hybrid mode is the default:
+  - Most emails are read by the local model on the box (Qwen4 through Ollama), so they never leave the house.
+  - Claude takes an email when it has an image flyer or a scanned PDF, when the local model isn't sure about a date, or when the box has been off for more than 15 minutes.
+  - The app shows who read each email and how many emails went each way this month.
+- **Adds to the calendar** when it's confident (80% by default, adjustable). Anything else goes to **Check**, where you can add, fix or skip it with one tap.
+- **Spots repeats and changes.** A third reminder about picture day isn't added again. A "swim moved to 6:15" email moves the existing event instead of adding a second one.
+- **Texts you:**
+  - right away when something is due within about a week (held during quiet hours, 9pm–7am by default)
+  - an evening "Tomorrow:" text, only when there's something tomorrow
+  - a Sunday week-ahead text
+
+## Setup (one time)
+
+### 1. A dedicated inbox
+1. Make a new Gmail, e.g. `mackenzie.mailbox@gmail.com`. Turn on 2-Step Verification, then create an **app password** (Google Account → Security → App passwords). That goes in `IMAP_PASSWORD`.
+2. In **your** Gmail and **your wife's**, set up forwarding: Settings → *Forwarding and POP/IMAP* → *Add a forwarding address* → the Mailbox Gmail. Google emails a confirmation code to the Mailbox Gmail; sign into it once to grab the code.
+3. Still in each of your Gmails, make a filter (*Settings → Filters → Create*):
+   - From: `@yourschoolboard.ca OR @yourswimclub.ca OR teamsnap.com`, using your real senders. Add more as new ones show up.
+   - Action: **Forward to** the Mailbox address. Leave "Skip the inbox" off, so you still get the originals.
+4. Give the Mailbox address directly to coaches and programs that take a second contact email.
+
+### 2. The calendar (iCloud)
+1. On your iPhone, in Calendar, go to *Calendars → Add Calendar*. Name it **Kids**, then tap ⓘ → *Add Person* → your wife. She accepts, and it's on her phone too.
+2. At account.apple.com → *Sign-In and Security* → *App-Specific Passwords*, make one called "Mailbox". Put your Apple ID email in `CALDAV_USER` and that password in `CALDAV_PASSWORD`.
+3. After it's running: **Setup → Find my calendars** should list "Kids".
+
+### 3. Texts (Twilio)
+Make a Twilio account and get a Canadian number. Put the Account SID, Auth Token and the number (e.g. `+16135550123`) in `.env`. While the account is still a trial, Twilio only texts numbers you've verified with them, so verify both phones or upgrade.
+
+### 4. The local model (on the box)
+```
+ollama pull hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M
+```
+Ollama must be reachable from the NAS on port 11434. On the box:
+```
+firewall-cmd --permanent --add-port=11434/tcp && firewall-cmd --reload
+```
+Ollama also has to listen on the network, not just localhost: `OLLAMA_HOST=0.0.0.0` in its systemd service.
+
+### 5. Run it on the Synology
+```
+mkdir -p /volume1/docker/mailbox && cd /volume1/docker/mailbox
+# copy compose.yaml here, and .env.example as .env, then fill it in
+docker compose up -d
+```
+Open `http://192.168.4.21:8686`. In **Setup**, add the kids (name plus school, grade, teacher, teams), add both phones, and send a test text.
+
+Leave `DRY_RUN=1` for the first few days. Everything still gets read and shows up in the app, but nothing touches the calendar and texts are only logged. When the results look right, set `DRY_RUN=0` and restart.
+
+## Trying it on an email
+
+- **In the app:** go to Mail and drop a saved `.eml` on the box at the top. In Gmail, *⋮ → Download message* saves one.
+- **From the command line** (only prints the result, nothing is saved or sent):
+  ```
+  npm run try-eml -- school-newsletter.eml local
+  npm run try-eml -- school-newsletter.eml claude
+  ```
+
+## Development
+```
+npm install
+cp .env.example .env
+npm run dev          # http://localhost:8686
+npm run typecheck
+```
+Pushing to `main` builds `ghcr.io/nickmackenzie1/mailbox:latest`.
+
+## Privacy notes
+- Kids' details stay in this app's database. Keep them to first names, school, grade, teacher and teams.
+- Emails read on the box never leave the house. Emails sent to Claude go to Anthropic's API.
+- SMS isn't encrypted and Twilio sees the text, so alerts use first names only and stay short.

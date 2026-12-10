@@ -1,0 +1,38 @@
+{
+  "name": "mailbox",
+  "version": "0.1.0",
+  "description": "Mailbox — reads the kids school, program and sports emails, puts them on the family calendar and texts the important bits.",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p .",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p . --noEmit",
+    "try-eml": "tsx src/cli/try-eml.ts"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0",
+    "imapflow": "^2.12.2",
+    "luxon": "^3.7.2",
+    "mailparser": "^3.15.4",
+    "tsdav": "^2.5.2",
+    "unpdf": "^3.0.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/express": "^5.0.6",
+    "@types/luxon": "^3.7.6",
+    "@types/mailparser": "^3.9.0",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}
