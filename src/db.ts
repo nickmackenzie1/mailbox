@@ -85,7 +85,48 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- "Always ignore this sender" / "this sender is always about Mia". sender is an address or @domain.
+CREATE TABLE IF NOT EXISTS sender_rules (
+  id INTEGER PRIMARY KEY,
+  sender TEXT NOT NULL UNIQUE,
+  kid TEXT,
+  ignore INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Texts you send back to the Mailbox number.
+CREATE TABLE IF NOT EXISTS inbound (
+  id INTEGER PRIMARY KEY,
+  sid TEXT UNIQUE,
+  from_phone TEXT,
+  body TEXT,
+  reply TEXT,
+  received_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `);
+
+/** Add a column to an existing table if an older database doesn't have it yet. */
+function addColumn(table: string, column: string, type: string) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+}
+addColumn("emails", "source", "TEXT NOT NULL DEFAULT 'email'"); // email | upload | school-year
+addColumn("items", "done_at", "TEXT");
+addColumn("items", "done_by", "TEXT");
+addColumn("items", "no_school", "INTEGER NOT NULL DEFAULT 0");
+addColumn("items", "repeat_until", "TEXT");   // weekly until this date
+addColumn("items", "driver_id", "INTEGER");   // recipients.id of who's taking them
+addColumn("items", "conflict", "TEXT");       // double-booking note
+addColumn("items", "reg_alerted_at", "TEXT"); // registration-opens text sent
+addColumn("recipients", "caldav_user", "TEXT");     // their own Apple ID, for double-booking checks
+addColumn("recipients", "caldav_password", "TEXT"); // app-specific password
+addColumn("recipients", "calendars", "TEXT");       // comma list of their calendars to check; blank = all
+addColumn("messages", "urgent", "INTEGER NOT NULL DEFAULT 0");
+addColumn("messages", "to_phone", "TEXT");          // set for a reply to one person; null = everyone
+
+/** Kinds that are things to do (get a checkbox, nudges, DONE by text). */
+export const TODO_KINDS = ["deadline", "form", "payment", "bring", "registration"];
 
 export const DEFAULT_SETTINGS: Record<string, string> = {
   ai_mode: "hybrid",            // hybrid = local first, Claude for images/unsure/box down · local · claude
@@ -99,6 +140,11 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   weekly_digest_on: "1",
   weekly_digest_day: "7",        // 1 = Monday … 7 = Sunday
   weekly_digest_time: "18:00",
+  urgent_from: "05:30",          // urgent alerts (bus cancellations, closures) may go out from here, even in quiet hours
+  morning_text_on: "1",          // school-day morning text: what to bring, what's due, no-school days
+  morning_text_time: "07:00",
+  registration_lead_minutes: "10", // text this long before registration opens
+  replies_on: "1",               // read texts sent back to the Mailbox number
 };
 
 export function getSetting(key: string): string {
@@ -118,7 +164,7 @@ export type EmailRow = {
   id: number; message_id: string; from_name: string | null; from_addr: string | null; subject: string | null;
   received_at: string | null; body_text: string | null; attachments: string | null; summary: string | null;
   kids: string | null; category: string | null; relevant: number | null; urgency: string | null;
-  status: string; error: string | null; attempts: number; engine: string | null; engine_note: string | null; created_at: string;
+  status: string; error: string | null; attempts: number; source: string; engine: string | null; engine_note: string | null; created_at: string;
 };
 
 export type ItemRow = {
@@ -126,8 +172,22 @@ export type ItemRow = {
   start_time: string | null; end_date: string | null; end_time: string | null; location: string | null;
   notes: string | null; amount: string | null; confidence: number | null; replaces_item_id: number | null;
   status: string; review_reason: string | null; cal_uid: string | null; cal_url: string | null; cal_etag: string | null;
-  created_at: string;
+  created_at: string; done_at: string | null; done_by: string | null; no_school: number; repeat_until: string | null;
+  driver_id: number | null; conflict: string | null; reg_alerted_at: string | null;
 };
 
 export type Kid = { id: number; name: string; details: string | null };
-export type Recipient = { id: number; name: string; phone: string; alerts: number; digests: number };
+export type Recipient = {
+  id: number; name: string; phone: string; alerts: number; digests: number;
+  caldav_user: string | null; caldav_password: string | null; calendars: string | null;
+};
+export type SenderRule = { id: number; sender: string; kid: string | null; ignore: number };
+
+/** Which rule applies to an address: exact address beats @domain. */
+export function ruleFor(addr: string | null): SenderRule | undefined {
+  if (!addr) return undefined;
+  const a = addr.toLowerCase();
+  const domain = "@" + a.split("@")[1];
+  return (db.prepare("SELECT * FROM sender_rules WHERE sender = ?").get(a) ??
+    db.prepare("SELECT * FROM sender_rules WHERE sender = ?").get(domain)) as SenderRule | undefined;
+}

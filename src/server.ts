@@ -3,13 +3,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DateTime } from "luxon";
 import { config, has } from "./config.js";
-import { db, allSettings, setSetting, DEFAULT_SETTINGS, type EmailRow, type ItemRow } from "./db.js";
+import { db, allSettings, setSetting, DEFAULT_SETTINGS, TODO_KINDS, type EmailRow, type ItemRow, type Recipient } from "./db.js";
 import { parseRaw } from "./mail.js";
-import { ingest, approve, reject, edit, reprocess } from "./pipeline.js";
+import { ingest, approve, reject, edit, reprocess, setDone, setDriver } from "./pipeline.js";
+import { occurrencesBetween, morningText } from "./digest.js";
+import { handle as handleReply } from "./replies.js";
+import { loadSchoolYearSeed, buildRawEmail } from "./schoolyear.js";
 import { ollamaUp } from "./extract.js";
 import { listCalendars } from "./calendar.js";
 import { queue, flush } from "./sms.js";
 import { dailyDigest, weeklyDigest } from "./digest.js";
+import { LDSB_2026_27 } from "./seed/ldsb-2026-27.js";
 import { tick, status as schedStatus } from "./scheduler.js";
 import { errMsg } from "./log.js";
 
@@ -62,12 +66,14 @@ export function createServer() {
       inbox: has.imap() ? config.imap.user : null,
       calendar: has.calendar() ? config.caldav.calendar : null,
       sms: has.sms(),
+      replyError: schedStatus.lastReplyError,
       claude: has.claude() ? config.anthropic.model : null,
       local: { model: config.ollama.model, url: config.ollama.url, up: await ollamaUp() },
       lastPoll: schedStatus.lastPoll,
       lastError: schedStatus.lastError,
       counts: {
         review: count("SELECT COUNT(*) n FROM items WHERE status = 'pending'"),
+        todo: count("SELECT COUNT(*) n FROM items WHERE kind IN ('deadline','form','payment','bring') AND status IN ('added','pending') AND done_at IS NULL AND date IS NOT NULL AND date <= date('now','+7 days')"),
         waiting: count("SELECT COUNT(*) n FROM emails WHERE status = 'waiting'"),
         errors: count("SELECT COUNT(*) n FROM emails WHERE status = 'error'"),
         thisMonthClaude: count("SELECT COUNT(*) n FROM emails WHERE engine LIKE '%claude' AND created_at >= date('now','start of month')"),
@@ -112,15 +118,30 @@ export function createServer() {
   }));
 
   // ── Items
+  const withEmail = (rows: ItemRow[]) => {
+    const emails = new Map<number, EmailRow>();
+    const people = new Map((db.prepare("SELECT id, name FROM recipients").all() as Recipient[]).map((p) => [p.id, p.name]));
+    return rows.map((i) => {
+      if (!emails.has(i.email_id)) emails.set(i.email_id, db.prepare("SELECT * FROM emails WHERE id = ?").get(i.email_id) as EmailRow);
+      const e = emails.get(i.email_id)!;
+      return { ...i, subject: e.subject, from_name: e.from_name, from_addr: e.from_addr, source: e.source, driver: i.driver_id ? people.get(i.driver_id) ?? null : null };
+    });
+  };
   app.get("/api/items", h((req) => {
     const view = String(req.query.view ?? "upcoming");
-    const today = DateTime.now().setZone(config.tz).toISODate();
-    const sql =
-      view === "review"
-        ? "SELECT i.*, e.subject, e.from_name, e.from_addr FROM items i JOIN emails e ON e.id = i.email_id WHERE i.status = 'pending' ORDER BY i.date"
-        : "SELECT i.*, e.subject, e.from_name, e.from_addr FROM items i JOIN emails e ON e.id = i.email_id WHERE i.status = 'added' AND COALESCE(i.end_date, i.date) >= ? ORDER BY i.date, COALESCE(i.start_time,'00:00') LIMIT 200";
-    return view === "review" ? db.prepare(sql).all() : db.prepare(sql).all(today);
+    if (view === "review") return withEmail(db.prepare("SELECT * FROM items WHERE status = 'pending' ORDER BY date").all() as ItemRow[]);
+    const now = DateTime.now().setZone(config.tz);
+    return withEmail(occurrencesBetween(now.toISODate()!, now.plus({ days: Number(req.query.days) || 120 }).toISODate()!));
   }));
+  app.get("/api/todos", h(() => {
+    const kinds = TODO_KINDS.filter((k) => k !== "registration");
+    const marks = kinds.map(() => "?").join(",");
+    const open = db.prepare(`SELECT * FROM items WHERE kind IN (${marks}) AND status IN ('added','pending') AND done_at IS NULL ORDER BY date IS NULL, date`).all(...kinds) as ItemRow[];
+    const done = db.prepare(`SELECT * FROM items WHERE kind IN (${marks}) AND done_at >= datetime('now','-14 days') ORDER BY done_at DESC`).all(...kinds) as ItemRow[];
+    return { open: withEmail(open), done: withEmail(done) };
+  }));
+  app.post("/api/items/:id/done", h((req) => setDone(id(req), req.body?.done !== false, req.body?.by ?? null)));
+  app.post("/api/items/:id/driver", h(async (req) => ({ conflict: await setDriver(id(req), req.body?.recipient_id ? Number(req.body.recipient_id) : null) })));
   app.post("/api/items/:id/approve", h((req) => approve(id(req))));
   app.post("/api/items/:id/reject", h((req) => reject(id(req))));
   app.patch("/api/items/:id", h((req) => edit(id(req), req.body ?? {})));
@@ -135,16 +156,46 @@ export function createServer() {
   }));
   app.delete("/api/kids/:id", h((req) => void db.prepare("DELETE FROM kids WHERE id = ?").run(id(req))));
 
+  // ── Sender rules (learned from your fixes, or set from an email)
+  app.get("/api/rules", h(() => db.prepare("SELECT * FROM sender_rules ORDER BY sender").all()));
+  app.post("/api/rules", h((req) => {
+    const { sender, kid = null, ignore = false } = req.body ?? {};
+    if (!sender) throw new Error("sender needed");
+    db.prepare("INSERT INTO sender_rules (sender, kid, ignore) VALUES (?, ?, ?) ON CONFLICT(sender) DO UPDATE SET kid = excluded.kid, ignore = excluded.ignore").run(
+      String(sender).toLowerCase().trim(), kid || null, ignore ? 1 : 0,
+    );
+  }));
+  app.delete("/api/rules/:id", h((req) => void db.prepare("DELETE FROM sender_rules WHERE id = ?").run(id(req))));
+
+  // ── School year
+  app.post("/api/school-year/ldsb-2026-27", h(() => loadSchoolYearSeed(LDSB_2026_27)));
+  app.post("/api/school-year/upload", express.raw({ type: () => true, limit: "30mb" }), h(async (req) => {
+    const filename = String(req.headers["x-filename"] ?? "school-year.pdf");
+    const type = String(req.headers["content-type"] ?? "application/pdf");
+    const raw = buildRawEmail({
+      subject: `School-year calendar (${filename})`,
+      text: "The school-year calendar, uploaded in Mailbox setup.",
+      attachment: { filename, contentType: type, data: req.body as Buffer },
+    });
+    return { id: await ingest(await parseRaw(raw), "school-year") };
+  }));
+
   // ── People who get texts
-  app.get("/api/recipients", h(() => db.prepare("SELECT * FROM recipients ORDER BY id").all()));
+  app.get("/api/recipients", h(() =>
+    (db.prepare("SELECT * FROM recipients ORDER BY id").all() as Recipient[]).map((p) => ({ ...p, caldav_password: p.caldav_password ? "••••" : null })),
+  ));
   app.post("/api/recipients", h((req) => {
-    const { name, phone, alerts = true, digests = true } = req.body ?? {};
+    const { name, phone, alerts = true, digests = true, caldav_user = null, caldav_password = null, calendars = null } = req.body ?? {};
     const clean = String(phone ?? "").replace(/[^\d+]/g, "");
     const e164 = clean.startsWith("+") ? clean : clean.length === 10 ? "+1" + clean : clean.length === 11 && clean.startsWith("1") ? "+" + clean : "";
     if (!name || !e164) throw new Error("name and a phone number like 613-555-0123 needed");
-    const args = [name, e164, alerts ? 1 : 0, digests ? 1 : 0];
-    if (req.body.id) db.prepare("UPDATE recipients SET name = ?, phone = ?, alerts = ?, digests = ? WHERE id = ?").run(...args, req.body.id);
-    else db.prepare("INSERT INTO recipients (name, phone, alerts, digests) VALUES (?, ?, ?, ?)").run(...args);
+    const args = [name, e164, alerts ? 1 : 0, digests ? 1 : 0, caldav_user || null, calendars || null];
+    let rid = Number(req.body.id) || 0;
+    if (rid) db.prepare("UPDATE recipients SET name = ?, phone = ?, alerts = ?, digests = ?, caldav_user = ?, calendars = ? WHERE id = ?").run(...args, rid);
+    else rid = Number(db.prepare("INSERT INTO recipients (name, phone, alerts, digests, caldav_user, calendars) VALUES (?, ?, ?, ?, ?, ?)").run(...args).lastInsertRowid);
+    // Blank password on edit = keep the old one.
+    if (caldav_password && caldav_password !== "••••") db.prepare("UPDATE recipients SET caldav_password = ? WHERE id = ?").run(caldav_password, rid);
+    if (!caldav_user) db.prepare("UPDATE recipients SET caldav_password = NULL WHERE id = ?").run(rid);
   }));
   app.delete("/api/recipients/:id", h((req) => void db.prepare("DELETE FROM recipients WHERE id = ?").run(id(req))));
 
@@ -161,7 +212,13 @@ export function createServer() {
     queue("test", "Mailbox is set up. You'll get texts like this when a school or team email needs something from you.");
     await flush();
   }));
-  app.get("/api/digest-preview", h(() => ({ daily: dailyDigest(), weekly: weeklyDigest() })));
+  app.get("/api/digest-preview", h(() => ({ morning: morningText(), daily: dailyDigest(), weekly: weeklyDigest() })));
+  app.get("/api/inbound", h(() => db.prepare("SELECT * FROM inbound ORDER BY id DESC LIMIT 50").all()));
+  // Try a text reply without a phone: answers as the first person in "who gets texts".
+  app.post("/api/try-reply", h(async (req) => {
+    const from = db.prepare("SELECT * FROM recipients ORDER BY id LIMIT 1").get() as Recipient | undefined;
+    return { reply: await handleReply(from, String(req.body?.text ?? "")) };
+  }));
 
   app.get("/api/calendars", h(async () => {
     if (!has.calendar()) throw new Error("calendar login isn't set up (CALDAV_USER / CALDAV_PASSWORD)");

@@ -30,9 +30,23 @@ school / team / program emails
 - **Adds to the calendar** when it's confident (80% by default, adjustable). Anything else goes to **Check**, where you can add, fix or skip it with one tap.
 - **Spots repeats and changes.** A third reminder about picture day isn't added again. A "swim moved to 6:15" email moves the existing event instead of adding a second one.
 - **Texts you:**
-  - right away when something is due within about a week (held during quiet hours, 9pm–7am by default)
-  - an evening "Tomorrow:" text, only when there's something tomorrow
+  - right away when something is due within about a week (held during quiet hours, 9pm–7am by default). Snow days and closures can come through from 5:30am.
+  - a school-day **morning text** at 7am: what to bring, what's due today, and "No school today — PA day"
+  - an evening "Tomorrow:" text, which also nudges about anything due that isn't marked done yet
   - a Sunday week-ahead text
+  - "Registration opens in 10 min" when a program's sign-up is about to open
+- **Keeps a to-do list.** Forms, payments and things to bring get a checkbox, and nudges stop once one is ticked.
+- **Lets you text it back:**
+  - `DONE 12`: mark it done
+  - `ADD 14` / `SKIP 14`: for things it wasn't sure about
+  - `ME 9`: you're taking them
+  - `TODO`: what's not done
+  - anything else is a question, e.g. "what's on Thursday?"
+
+  Mailbox asks Twilio for replies every minute, so the box never has to be reachable from the internet.
+- **Learns from your fixes.** Change which kid an email was about and that sender is remembered. From any email you can also choose "always about Mia" or "always ignore".
+- **Knows the school year.** Setup → *Load Limestone DSB 2026–27* puts every PA day, holiday and break on the calendar as "No school". For other years, upload the board's PDF. Weekly things like skating become one repeating event.
+- **Who's taking them.** Tap a name on an event, or text `ME 9`. If someone adds their own iCloud login in Setup (read-only), Mailbox warns when the driver is busy then, or when everyone is.
 
 ## Setup (one time)
 
@@ -49,17 +63,20 @@ school / team / program emails
 2. At account.apple.com → *Sign-In and Security* → *App-Specific Passwords*, make one called "Mailbox". Put your Apple ID email in `CALDAV_USER` and that password in `CALDAV_PASSWORD`.
 3. After it's running: **Setup → Find my calendars** should list "Kids".
 
-### 3. Texts (Twilio)
+### 3. Snow days
+Sign up for Tri-Board's bus status alerts in their Student Portal, using the Mailbox address (or forward the alerts to it). Put the bus route in the kid's details in Setup. Cancellations and closures are treated as urgent.
+
+### 4. Texts (Twilio)
 Make a Twilio account and get a Canadian number. Put the Account SID, Auth Token and the number (e.g. `+16135550123`) in `.env`. While the account is still a trial, Twilio only texts numbers you've verified with them, so verify both phones or upgrade.
 
-### 4. The local model
+### 5. The local model
 In Konsole on the box:
 ```
 ollama pull hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M
 ```
 Mailbox reaches Ollama through `host.containers.internal:11434`, the same way your other containers reach host services. No extra ports are needed.
 
-### 5. Run it on the box (Arcane)
+### 6. Run it on the box (Arcane)
 1. Make the folders: `mkdir -p ~/stacks/mailbox/data`
 2. In Arcane, create a project called **mailbox** from `compose.yaml` and put the `.env` contents in its env file.
 3. Open the port for your phones and PC: `firewall-cmd --permanent --add-port=8686/tcp && firewall-cmd --reload`

@@ -3,7 +3,7 @@ import { config, has } from "./config.js";
 import { db, getSetting, type Recipient } from "./db.js";
 import { log, errMsg } from "./log.js";
 
-type Kind = "alert" | "daily" | "weekly" | "test";
+type Kind = "alert" | "daily" | "weekly" | "morning" | "registration" | "reply" | "test";
 
 async function twilioSend(to: string, body: string): Promise<string> {
   const { accountSid, authToken, from } = config.twilio;
@@ -33,20 +33,33 @@ export function inQuietHours(now = DateTime.now().setZone(config.tz)): boolean {
   return start < end ? t >= start && t < end : t >= start || t < end;
 }
 
+/** Urgent alerts (bus cancellations, closures) may go out early in the morning, from `urgent_from`. */
+export function urgentAllowed(now = DateTime.now().setZone(config.tz)): boolean {
+  const t = now.hour * 60 + now.minute;
+  return t >= minutes(getSetting("urgent_from")) && t < minutes(getSetting("quiet_end"));
+}
+
 /** Queue a text. Alerts wait out quiet hours; digests are already scheduled for a sensible time. */
-export function queue(kind: Kind, body: string, emailId: number | null = null) {
-  db.prepare("INSERT INTO messages (kind, body, email_id) VALUES (?, ?, ?)").run(kind, body, emailId);
+export function queue(kind: Kind, body: string, emailId: number | null = null, opts: { urgent?: boolean; to?: string } = {}) {
+  db.prepare("INSERT INTO messages (kind, body, email_id, urgent, to_phone) VALUES (?, ?, ?, ?, ?)").run(
+    kind, body, emailId, opts.urgent ? 1 : 0, opts.to ?? null,
+  );
 }
 
 /** Send whatever is waiting, unless it's quiet hours (tests always go). */
 export async function flush() {
-  const waiting = db.prepare("SELECT * FROM messages WHERE status = 'queued' ORDER BY id").all() as { id: number; kind: Kind; body: string }[];
+  const waiting = db.prepare("SELECT * FROM messages WHERE status = 'queued' ORDER BY id").all() as {
+    id: number; kind: Kind; body: string; urgent: number; to_phone: string | null;
+  }[];
   if (!waiting.length) return;
   const quiet = inQuietHours();
+  const early = urgentAllowed();
   for (const m of waiting) {
-    if (quiet && m.kind === "alert") continue;
-    const col = m.kind === "alert" || m.kind === "test" ? "alerts" : "digests";
-    const people = db.prepare(`SELECT * FROM recipients WHERE ${col} = 1`).all() as Recipient[];
+    if (quiet && (m.kind === "alert" || m.kind === "registration") && !(m.urgent && early)) continue;
+    const col = ["alert", "registration", "test"].includes(m.kind) ? "alerts" : "digests";
+    const people = m.to_phone
+      ? ([{ name: "you", phone: m.to_phone }] as Recipient[])
+      : (db.prepare(`SELECT * FROM recipients WHERE ${col} = 1`).all() as Recipient[]);
     if (config.dryRun || !has.sms()) {
       log("sms", config.dryRun ? "DRY RUN" : "not set up", `→ ${people.map((p) => p.name).join(", ") || "nobody"}:`, m.body);
       db.prepare("UPDATE messages SET status = 'dry-run', sent_at = datetime('now') WHERE id = ?").run(m.id);
@@ -67,4 +80,20 @@ export async function flush() {
     );
     if (errors.length) log("sms", "send problems:", errors.join("; "));
   }
+}
+
+/** Texts people sent back to the Mailbox number since `since` (ISO). */
+export async function fetchInbound(since: string): Promise<{ sid: string; from: string; body: string; date: string }[]> {
+  if (!has.sms()) return [];
+  const { accountSid, authToken, from } = config.twilio;
+  const url = new URL(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`);
+  url.searchParams.set("To", from);
+  url.searchParams.set("DateSent>", since.slice(0, 10));
+  url.searchParams.set("PageSize", "50");
+  const res = await fetch(url, { headers: { Authorization: "Basic " + Buffer.from(`${accountSid}:${authToken}`).toString("base64") } });
+  if (!res.ok) throw new Error(`Twilio said ${res.status}`);
+  const json = (await res.json()) as { messages?: { sid: string; from: string; body: string; date_sent: string; direction: string }[] };
+  return (json.messages ?? [])
+    .filter((m) => m.direction === "inbound" && new Date(m.date_sent).toISOString() > since)
+    .map((m) => ({ sid: m.sid, from: m.from, body: m.body, date: new Date(m.date_sent).toISOString() }));
 }

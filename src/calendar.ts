@@ -2,7 +2,7 @@ import { createDAVClient, type DAVCalendar } from "tsdav";
 import { DateTime } from "luxon";
 import crypto from "node:crypto";
 import { config, has } from "./config.js";
-import type { ItemRow, EmailRow } from "./db.js";
+import { db, type ItemRow, type EmailRow } from "./db.js";
 import { log } from "./log.js";
 
 type Client = Awaited<ReturnType<typeof createDAVClient>>;
@@ -37,10 +37,27 @@ export async function listCalendars(): Promise<string[]> {
   return (await client.fetchCalendars()).map((c) => String(c.displayName ?? "")).filter(Boolean);
 }
 
-const PREFIX: Record<string, string> = { deadline: "Due: ", form: "Form due: ", payment: "Pay: ", bring: "Bring: " };
+const PREFIX: Record<string, string> = { deadline: "Due: ", form: "Form due: ", payment: "Pay: ", bring: "Bring: ", registration: "Registration opens: " };
 
-export function eventTitle(item: Pick<ItemRow, "kind" | "title" | "kid">) {
-  return `${item.kid ? item.kid + ": " : ""}${PREFIX[item.kind] ?? ""}${item.title}`;
+export function eventTitle(item: Pick<ItemRow, "kind" | "title" | "kid"> & { no_school?: number | boolean | null }) {
+  const pre = item.no_school && !/no school/i.test(item.title) ? "No school: " : PREFIX[item.kind] ?? "";
+  return `${item.kid ? item.kid + ": " : ""}${pre}${item.title}`;
+}
+
+/** Dates (YYYY-MM-DD) an item happens on within [from, to], following weekly repeats. */
+export function occurrences(item: Pick<ItemRow, "date" | "end_date" | "repeat_until">, from: string, to: string): string[] {
+  if (!item.date) return [];
+  const out: string[] = [];
+  let d = DateTime.fromISO(item.date);
+  const last = DateTime.fromISO(item.repeat_until ?? item.date);
+  const span = item.end_date ? DateTime.fromISO(item.end_date).diff(DateTime.fromISO(item.date), "days").days : 0;
+  for (let n = 0; d <= last && n < 200; n++, d = d.plus({ weeks: 1 })) {
+    const start = d.toISODate()!;
+    const end = d.plus({ days: span }).toISODate()!;
+    if (end >= from && start <= to) out.push(start < from ? from : start);
+    if (!item.repeat_until) break;
+  }
+  return out;
 }
 
 function esc(s: string) {
@@ -82,7 +99,9 @@ export function buildIcs(item: ItemRow, email: Pick<EmailRow, "subject" | "from_
     lines.push(`DTSTART;VALUE=DATE:${day(item.date)}`, `DTEND;VALUE=DATE:${day(last)}`, "TRANSP:TRANSPARENT");
   }
 
+  const driver = item.driver_id ? (db.prepare("SELECT name FROM recipients WHERE id = ?").get(item.driver_id) as { name: string } | undefined) : undefined;
   const notes = [
+    driver ? `${driver.name} is taking them.` : null,
     item.notes,
     item.amount ? `Amount: ${item.amount}` : null,
     "",
@@ -91,6 +110,15 @@ export function buildIcs(item: ItemRow, email: Pick<EmailRow, "subject" | "from_
     "Added by Mailbox",
   ].filter((x) => x !== null && x !== undefined).join("\n");
 
+  if (item.repeat_until) {
+    const until = item.start_time
+      ? utc(DateTime.fromISO(`${item.repeat_until}T23:59:59`, { zone: config.tz }))
+      : day(item.repeat_until);
+    lines.push(`RRULE:FREQ=WEEKLY;UNTIL=${until}`);
+  }
+  if (item.kind === "registration" && item.start_time) {
+    lines.push("BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Registration opens", "TRIGGER:-PT10M", "END:VALARM");
+  }
   lines.push(`SUMMARY:${esc(eventTitle(item))}`, `DESCRIPTION:${esc(notes)}`);
   if (item.location) lines.push(`LOCATION:${esc(item.location)}`);
   lines.push("END:VEVENT", "END:VCALENDAR");

@@ -6,7 +6,7 @@ import type { IncomingEmail } from "./mail.js";
 import type { Kid } from "./db.js";
 
 export type ExtractedItem = {
-  kind: "event" | "deadline" | "payment" | "form" | "bring" | "info";
+  kind: "event" | "deadline" | "payment" | "form" | "bring" | "registration" | "info";
   title: string;
   kid: string | null;
   date: string | null;
@@ -18,6 +18,8 @@ export type ExtractedItem = {
   amount: string | null;
   confidence: number;
   same_as: number | null;
+  no_school: boolean;
+  repeat_weekly_until: string | null;
 };
 
 export type Extraction = {
@@ -37,9 +39,9 @@ export type UsedAttachment = { filename: string; contentType: string; size: numb
 
 const ITEM_SCHEMA = {
   type: "object",
-  required: ["kind", "title", "kid", "date", "start_time", "end_date", "end_time", "location", "notes", "amount", "confidence", "same_as"],
+  required: ["kind", "title", "kid", "date", "start_time", "end_date", "end_time", "location", "notes", "amount", "confidence", "same_as", "no_school", "repeat_weekly_until"],
   properties: {
-    kind: { type: "string", enum: ["event", "deadline", "payment", "form", "bring", "info"], description: "event = something to attend or that happens (game, PA day, picture day, concert). deadline/form/payment = something due. bring = something to send with the kid on a day. info = undated but worth knowing." },
+    kind: { type: "string", enum: ["event", "deadline", "payment", "form", "bring", "registration", "info"], description: "event = something to attend or that happens (game, PA day, picture day, concert, closure). deadline/form/payment = something due. bring = something to send with the kid on a day (gym shoes, library book, pyjamas, $2). registration = when sign-up for a program/season OPENS (date and time). info = undated but worth knowing." },
     title: { type: "string", description: "Short calendar title without the kid's name, e.g. 'Picture day', 'Swim lesson', 'Field trip form due'." },
     kid: { type: ["string", "null"] },
     date: { type: ["string", "null"], description: "YYYY-MM-DD. Resolve relative dates ('this Friday') against the email's sent date. Null if unknown." },
@@ -51,6 +53,8 @@ const ITEM_SCHEMA = {
     amount: { type: ["string", "null"], description: "Money owed, e.g. '$12.00'." },
     confidence: { type: "number", description: "0–1. How sure you are that the date, time and kid are right. Below 0.8 if anything is guessed, ambiguous, 'tentative' or 'TBD'." },
     same_as: { type: ["integer", "null"], description: "If this is the same thing as one of the already-known items listed in the prompt (a reminder or an update), that item's id. Otherwise null." },
+    no_school: { type: "boolean", description: "True only when there is no school that day for the kid: PA day, holiday, break, school closure. Bus cancellations alone are false (school is open)." },
+    repeat_weekly_until: { type: ["string", "null"], description: "If this happens every week (e.g. 'swim every Thursday until March 12'), the last date as YYYY-MM-DD, with date = the first one. Else null." },
   },
 };
 
@@ -70,7 +74,11 @@ export const SCHEMA = {
 
 const SYSTEM = `You read emails sent to two busy parents from their kids' schools, daycare, programs, sports teams and doctors. They forwarded these to you so they don't have to read them.
 Pull out everything they'd put on a calendar or need to act on, and nothing else. Never invent a date, time, place or amount: if the email doesn't say, leave it null and lower the confidence.
-Emails are often forwarded — the real sender and content are in the forwarded part. Attachments (PDF newsletters, flyers) count as part of the email.`;
+Emails are often forwarded — the real sender and content are in the forwarded part. Attachments (PDF newsletters, flyers) count as part of the email.
+School bus cancellations, delays and school closures (snow days) are urgent: say plainly in the alert whether buses are cancelled, whether school is open, and for which kid.`;
+
+const SCHOOL_YEAR = `This is the SCHOOL-YEAR CALENDAR the parents uploaded, not a normal email. Record every day off (PA/PD days, holidays, winter and March break — one item per break using end_date), the first and last day of school, early dismissals and report card days.
+Use kind "event", kid null unless it says otherwise, no_school true for days off, confidence 0.9+ when the date is printed clearly, urgency "none", alert_text null.`;
 
 // ─── Getting the email ready ───────────────────────────────────────────────────
 
@@ -136,10 +144,12 @@ function knownList(known: KnownItem[]): string {
     .join("\n");
 }
 
-function emailText(mail: IncomingEmail, kids: Kid[], known: KnownItem[]) {
+export type Hints = { senderKid?: string | null; schoolYear?: boolean };
+
+function emailText(mail: IncomingEmail, kids: Kid[], known: KnownItem[], hints: Hints = {}) {
   const sent = DateTime.fromISO(mail.receivedAt).setZone(config.tz);
   const now = DateTime.now().setZone(config.tz);
-  return `Today is ${now.toFormat("cccc, LLLL d, yyyy")} (${config.tz}).
+  return `${hints.schoolYear ? SCHOOL_YEAR + "\n\n" : ""}${hints.senderKid ? `The parents have said emails from this sender are about ${hints.senderKid}.\n` : ""}Today is ${now.toFormat("cccc, LLLL d, yyyy")} (${config.tz}).
 This email was sent ${sent.toFormat("cccc, LLLL d, yyyy 'at' HH:mm")}.
 
 The family's kids:
@@ -156,17 +166,17 @@ ${mail.text.slice(0, 60000)}`;
 
 // ─── Claude ────────────────────────────────────────────────────────────────────
 
-export async function withClaude(mail: IncomingEmail, prep: Prepared, kids: Kid[], known: KnownItem[]) {
+export async function withClaude(mail: IncomingEmail, prep: Prepared, kids: Kid[], known: KnownItem[], hints: Hints = {}) {
   const client = new Anthropic({ apiKey: config.anthropic.apiKey });
   const blocks: Anthropic.ContentBlockParam[] = [];
   for (const pdf of prep.pdfs) blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf.data.toString("base64") }, title: pdf.filename });
   for (const img of prep.images) blocks.push({ type: "image", source: { type: "base64", media_type: img.mediaType, data: img.data.toString("base64") } });
   for (const cal of prep.calendars) blocks.push({ type: "text", text: `Calendar attachment ${cal.filename}:\n${cal.text}` });
-  blocks.push({ type: "text", text: emailText(mail, kids, known) });
+  blocks.push({ type: "text", text: emailText(mail, kids, known, hints) });
 
   const res = await client.messages.create({
     model: config.anthropic.model,
-    max_tokens: 4096,
+    max_tokens: hints.schoolYear ? 12000 : 4096,
     system: SYSTEM + "\nRecord your answer with the record_email tool.",
     tools: [{ name: "record_email", description: "Record what this email means for the family.", input_schema: SCHEMA as Anthropic.Tool.InputSchema }],
     tool_choice: { type: "tool", name: "record_email" },
@@ -188,7 +198,7 @@ export async function ollamaUp(): Promise<boolean> {
   }
 }
 
-export async function withLocal(mail: IncomingEmail, prep: Prepared, kids: Kid[], known: KnownItem[]) {
+export async function withLocal(mail: IncomingEmail, prep: Prepared, kids: Kid[], known: KnownItem[], hints: Hints = {}) {
   let attachments = "";
   for (const pdf of prep.pdfs) {
     attachments += pdf.scanned
@@ -212,7 +222,7 @@ export async function withLocal(mail: IncomingEmail, prep: Prepared, kids: Kid[]
       options: { num_ctx: config.ollama.numCtx, temperature: 0.2 },
       messages: [
         { role: "system", content: SYSTEM + "\nAnswer with JSON only, matching the given schema exactly." },
-        { role: "user", content: emailText(mail, kids, known) + attachments },
+        { role: "user", content: emailText(mail, kids, known, hints) + attachments },
       ],
     }),
   });
@@ -235,7 +245,7 @@ const TIME = /^\d{2}:\d{2}$/;
 
 /** Don't trust the shape blindly — clean up anything malformed so the rest of the app can. */
 export function normalize(x: Partial<Extraction>): Extraction {
-  const kinds = ["event", "deadline", "payment", "form", "bring", "info"];
+  const kinds = ["event", "deadline", "payment", "form", "bring", "registration", "info"];
   return {
     relevant: x.relevant !== false,
     summary: String(x.summary ?? "").trim() || "(no summary)",
@@ -258,6 +268,40 @@ export function normalize(x: Partial<Extraction>): Extraction {
         amount: i.amount ? String(i.amount) : null,
         confidence: Math.max(0, Math.min(1, Number(i.confidence) || 0)),
         same_as: Number.isInteger(i.same_as) ? (i.same_as as number) : null,
+        no_school: i.no_school === true,
+        repeat_weekly_until: i.repeat_weekly_until && DATE.test(i.repeat_weekly_until) ? i.repeat_weekly_until : null,
       })),
   };
+}
+
+// ─── Questions sent by text ("what's on Thursday?") ───────────────────────────
+
+/** Answer a question from what Mailbox knows. Local first; Claude if the box is down and a key is set. */
+export async function answer(question: string, context: string): Promise<string> {
+  const system = `You answer short questions from a parent about their kids' schedule, by text message. Use ONLY the schedule given. If it isn't there, say you don't see it. Reply in under 300 characters, plain text, no greeting.`;
+  const user = `Today is ${DateTime.now().setZone(config.tz).toFormat("cccc, LLLL d, yyyy")}.\n\nSchedule and to-dos:\n${context}\n\nQuestion: ${question}`;
+  if (await ollamaUp()) {
+    try {
+      const res = await fetch(new URL("/api/chat", config.ollama.url), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(5 * 60 * 1000),
+        body: JSON.stringify({
+          model: config.ollama.model, stream: false, think: false, keep_alive: "30m",
+          options: { num_ctx: config.ollama.numCtx, temperature: 0.2 },
+          messages: [{ role: "system", content: system }, { role: "user", content: user }],
+        }),
+      });
+      const j = (await res.json()) as { message?: { content?: string } };
+      const text = j.message?.content?.trim();
+      if (res.ok && text) return text.slice(0, 600);
+    } catch {
+      /* fall through to Claude */
+    }
+  }
+  if (!config.anthropic.apiKey) return "Mailbox can't reach the box right now. Try again in a bit.";
+  const client = new Anthropic({ apiKey: config.anthropic.apiKey });
+  const res = await client.messages.create({ model: config.anthropic.model, max_tokens: 400, system, messages: [{ role: "user", content: user }] });
+  const block = res.content.find((b) => b.type === "text");
+  return block && block.type === "text" ? block.text.trim().slice(0, 600) : "Sorry, I couldn't answer that.";
 }
