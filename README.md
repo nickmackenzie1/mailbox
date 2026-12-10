@@ -45,7 +45,12 @@ school / team / program emails
 
   Mailbox asks Twilio for replies every minute, so the box never has to be reachable from the internet.
 - **Learns from your fixes.** Change which kid an email was about and that sender is remembered. From any email you can also choose "always about Mia" or "always ignore".
-- **Knows the school year.** Setup → *Load Limestone DSB 2026–27* puts every PA day, holiday and break on the calendar as "No school". For other years, upload the board's PDF. Weekly things like skating become one repeating event.
+- **Follows the school's own calendar.** Mailbox reads Amherstview PS's Subscribe link (`webcal://amherstviewps.limestone.on.ca/api/v1/feed`) every night:
+  - PA days, holidays and breaks go on the calendar as "No school".
+  - If the school moves a date, the event moves too.
+  - Other school events, like SAC meetings and webinars, go to Check (or are ignored, if you choose that).
+
+  You can also upload an `.ics` file or a board PDF, and there's a built-in 2026–27 list as a fallback. Weekly things like skating become one repeating event.
 - **Who's taking them.** Tap a name on an event, or text `ME 9`. If someone adds their own iCloud login in Setup (read-only), Mailbox warns when the driver is busy then, or when everyone is.
 
 ## Setup (one time)

@@ -355,12 +355,16 @@ async function renderSetup() {
       <div class="row center"><button class="btn primary" id="addKid">Add a kid</button></div>
     </div>
 
-    <h2 class="section-title">School year</h2>
-    <div class="card" style="text-align:center">
-      <p class="meta">PA days, holidays and breaks go on the calendar as “No school”, and the morning text tells you.</p>
-      <div class="row center"><button class="btn primary" id="ldsb">Load Limestone DSB 2026–27</button><button class="btn" id="syUpload">Upload a school-year PDF</button></div>
-      <input type="file" id="syFile" accept=".pdf,image/*" hidden>
-      <p class="hint">Next year, download the board's calendar PDF from the school's site and upload it here.</p>
+    <h2 class="section-title">School calendar</h2>
+    <div class="card">
+      <p class="meta" style="text-align:center">PA days, holidays and breaks go on the calendar as “No school”, and the morning text tells you. Checked every night, so changes follow.</p>
+      <label>The school's Subscribe link</label>
+      <div class="row" style="margin-top:4px"><input type="text" id="feedUrl" value="${esc(settings.school_feed_url)}" placeholder="webcal://…/api/v1/feed"><button class="btn primary" id="feedSync">Sync now</button></div>
+      <label>Other school events (meetings, webinars)</label>
+      <select id="feedOthers"><option value="check" ${settings.school_feed_others === "check" ? "selected" : ""}>Ask me in Check</option><option value="skip" ${settings.school_feed_others === "skip" ? "selected" : ""}>Ignore them</option></select>
+      <p class="hint">${settings.last_feed_sync ? `Last checked ${esc(new Date(settings.last_feed_sync).toLocaleString())}` : "Not checked yet."}${settings.last_feed_error ? ` · Last problem: ${esc(settings.last_feed_error)}` : ""}</p>
+      <div class="row center"><button class="btn" id="syUpload">Upload .ics or PDF</button><button class="btn ghost" id="ldsb">Built-in LDSB 2026–27</button></div>
+      <input type="file" id="syFile" accept=".ics,.pdf,image/*,text/calendar" hidden>
     </div>
 
     <h2 class="section-title">Who gets texts</h2>
@@ -426,11 +430,16 @@ async function renderSetup() {
   view.querySelectorAll("[data-dr]").forEach((b) => (b.onclick = () => act(() => api("/rules/" + b.dataset.dr, { method: "DELETE" }), "Removed")));
   $("#addPerson").onclick = () => personDialog({ alerts: 1, digests: 1 });
   $("#testText").onclick = () => act(() => api("/messages/test", { body: {} }), "Test sent");
+  $("#feedSync").onclick = () => act(async () => {
+    await api("/settings", { method: "PUT", body: { school_feed_url: $("#feedUrl").value, school_feed_others: $("#feedOthers").value } });
+    return api("/school-year/sync", { body: {} });
+  }, (r) => `School calendar: ${r.added} added, ${r.moved} moved, ${r.toCheck} to check${r.errors?.length ? `, ${r.errors.length} problems` : ""}`);
+  $("#feedOthers").onchange = (e) => act(() => api("/settings", { method: "PUT", body: { school_feed_others: e.target.value } }), "Saved");
   $("#ldsb").onclick = () => act(() => api("/school-year/ldsb-2026-27", { body: {} }), (r) => `Added ${r.added} school-year dates${r.errors?.length ? ` (${r.errors.length} problems)` : ""}`);
   $("#syUpload").onclick = () => $("#syFile").click();
   $("#syFile").onchange = () => {
     const f = $("#syFile").files[0];
-    if (f) act(async () => { toast("Reading the calendar… this can take a minute"); await api("/school-year/upload", { raw: await f.arrayBuffer(), headers: { "Content-Type": f.type || "application/pdf", "X-Filename": f.name } }); }, "Done — check the Check tab for anything it wasn't sure of");
+    if (f) act(async () => { toast("Reading the calendar… this can take a minute"); return api("/school-year/upload", { raw: await f.arrayBuffer(), headers: { "Content-Type": f.type || (f.name.endsWith(".ics") ? "text/calendar" : "application/pdf"), "X-Filename": f.name } }); }, (r) => r.added !== undefined && r.toCheck !== undefined ? `School calendar: ${r.added} added, ${r.toCheck} to check` : "Done — check the Check tab for anything it wasn't sure of");
   };
   $("#tryBtn").onclick = async () => {
     const out = $("#tryOut");

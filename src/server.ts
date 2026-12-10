@@ -8,7 +8,7 @@ import { parseRaw } from "./mail.js";
 import { ingest, approve, reject, edit, reprocess, setDone, setDriver } from "./pipeline.js";
 import { occurrencesBetween, morningText } from "./digest.js";
 import { handle as handleReply } from "./replies.js";
-import { loadSchoolYearSeed, buildRawEmail } from "./schoolyear.js";
+import { loadSchoolYearSeed, buildRawEmail, importIcs, syncSchoolFeed } from "./schoolyear.js";
 import { ollamaUp } from "./extract.js";
 import { listCalendars } from "./calendar.js";
 import { queue, flush } from "./sms.js";
@@ -168,10 +168,17 @@ export function createServer() {
   app.delete("/api/rules/:id", h((req) => void db.prepare("DELETE FROM sender_rules WHERE id = ?").run(id(req))));
 
   // ── School year
+  app.post("/api/school-year/sync", h(async () => {
+    const r = await syncSchoolFeed();
+    if (!r) throw new Error("no school calendar link set");
+    return r;
+  }));
   app.post("/api/school-year/ldsb-2026-27", h(() => loadSchoolYearSeed(LDSB_2026_27)));
   app.post("/api/school-year/upload", express.raw({ type: () => true, limit: "30mb" }), h(async (req) => {
     const filename = String(req.headers["x-filename"] ?? "school-year.pdf");
     const type = String(req.headers["content-type"] ?? "application/pdf");
+    // A calendar file is read directly — no AI needed.
+    if (/\.ics$/i.test(filename) || type.includes("calendar")) return importIcs((req.body as Buffer).toString("utf8"), filename);
     const raw = buildRawEmail({
       subject: `School-year calendar (${filename})`,
       text: "The school-year calendar, uploaded in Mailbox setup.",

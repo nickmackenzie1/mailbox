@@ -7,6 +7,7 @@ import { flush, queue } from "./sms.js";
 import { dailyDigest, weeklyDigest, morningText } from "./digest.js";
 import { pollReplies } from "./replies.js";
 import { eventTitle } from "./calendar.js";
+import { syncSchoolFeed } from "./schoolyear.js";
 import { log, errMsg } from "./log.js";
 
 let mailBusy = false;
@@ -50,6 +51,7 @@ export async function minute() {
     }
     scheduled();
     registrations();
+    await schoolFeed();
     await flush();
   } catch (e) {
     log("scheduler", "minute failed:", errMsg(e));
@@ -82,6 +84,23 @@ function scheduled(now = DateTime.now().setZone(config.tz)) {
     const body = dailyDigest(now);
     return weeklyToday && body && !body.includes("Not done yet") ? null : body;
   }, "daily");
+}
+
+/** Re-read the school's calendar feed about once a day. */
+async function schoolFeed() {
+  if (!getSetting("school_feed_url")) return;
+  const last = getSetting("last_feed_sync");
+  if (last && Date.now() - new Date(last).getTime() < 20 * 3600_000) return;
+  try {
+    const r = await syncSchoolFeed();
+    setSetting("last_feed_error", "");
+    if (r && (r.added || r.moved || r.toCheck)) log("school", `calendar: ${r.added} added, ${r.moved} moved, ${r.toCheck} to check`);
+  } catch (e) {
+    // Try again in about an hour rather than every minute.
+    setSetting("last_feed_sync", new Date(Date.now() - 19 * 3600_000).toISOString());
+    setSetting("last_feed_error", errMsg(e));
+    log("school", "calendar sync failed:", errMsg(e));
+  }
 }
 
 /** "Registration opens in 10 min" texts. */

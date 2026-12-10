@@ -122,6 +122,7 @@ addColumn("items", "reg_alerted_at", "TEXT"); // registration-opens text sent
 addColumn("recipients", "caldav_user", "TEXT");     // their own Apple ID, for double-booking checks
 addColumn("recipients", "caldav_password", "TEXT"); // app-specific password
 addColumn("recipients", "calendars", "TEXT");       // comma list of their calendars to check; blank = all
+addColumn("items", "ext_uid", "TEXT");      // id from an imported calendar feed, so re-syncs update instead of duplicating
 addColumn("messages", "urgent", "INTEGER NOT NULL DEFAULT 0");
 addColumn("messages", "to_phone", "TEXT");          // set for a reply to one person; null = everyone
 
@@ -145,6 +146,8 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   morning_text_time: "07:00",
   registration_lead_minutes: "10", // text this long before registration opens
   replies_on: "1",               // read texts sent back to the Mailbox number
+  school_feed_url: "webcal://amherstviewps.limestone.on.ca/api/v1/feed", // school calendar, re-checked nightly
+  school_feed_others: "check",   // other school events (meetings, webinars): check = ask in Check · skip = ignore
 };
 
 export function getSetting(key: string): string {
@@ -173,7 +176,7 @@ export type ItemRow = {
   notes: string | null; amount: string | null; confidence: number | null; replaces_item_id: number | null;
   status: string; review_reason: string | null; cal_uid: string | null; cal_url: string | null; cal_etag: string | null;
   created_at: string; done_at: string | null; done_by: string | null; no_school: number; repeat_until: string | null;
-  driver_id: number | null; conflict: string | null; reg_alerted_at: string | null;
+  driver_id: number | null; conflict: string | null; reg_alerted_at: string | null; ext_uid: string | null;
 };
 
 export type Kid = { id: number; name: string; details: string | null };
