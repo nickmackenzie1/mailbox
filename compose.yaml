@@ -1,14 +1,17 @@
-# Mailbox — runs on the Synology (always on). Put your secrets in .env next to this file.
+# Mailbox on the box (rootless Podman, managed in Arcane). Lives in ~/stacks/mailbox with .env beside it.
 services:
   mailbox:
     image: ghcr.io/nickmackenzie1/mailbox:latest
     container_name: mailbox
-    restart: unless-stopped
+    restart: always            # "always" so podman-restart brings it back after the box reboots
     env_file: .env
     environment:
       TZ: America/Toronto
       DATA_DIR: /data
+      OLLAMA_URL: http://host.containers.internal:11434
     ports:
       - "8686:8686"
     volumes:
       - ./data:/data
+    security_opt:
+      - label=disable          # SELinux otherwise blocks the bind mount from the home folder

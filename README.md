@@ -6,13 +6,12 @@ A room in the House. Mailbox reads the emails from the kids' schools, daycare, p
 school / team / program emails
         │  (auto-forwarded from both our inboxes)
         ▼
-  dedicated Gmail  ──IMAP──►  Mailbox (Synology)
+  dedicated Gmail  ──IMAP──►  Mailbox (on the box, next to Ollama)
                                  │
               ┌──────────────────┼───────────────────┐
               ▼                  ▼                   ▼
-   local Qwen on the box    Claude (flyers,     "Check" list in the app
-   (most emails)            scans, unsure,      (anything it isn't sure of)
-                            box off >15 min)
+   local Qwen (Ollama)      Claude (flyers,     "Check" list in the app
+   (most emails)            scans, unsure)      (anything it isn't sure of)
                                  │
               ┌──────────────────┴───────────────────┐
               ▼                                      ▼
@@ -23,9 +22,10 @@ school / team / program emails
 ## What it does
 
 - **Reads every email** sent to its inbox, including PDF newsletters, flyer images and `.ics` invites. It writes a one-line summary, works out which kid the email is about, and pulls out events, deadlines, forms, payments and things to bring.
+- **Runs on the box**, beside Ollama. When the box is off, new mail just sits unread in the Gmail inbox and gets picked up as soon as it boots, so nothing is lost, only delayed.
 - **Picks who reads it.** Hybrid mode is the default:
   - Most emails are read by the local model on the box (Qwen4 through Ollama), so they never leave the house.
-  - Claude takes an email when it has an image flyer or a scanned PDF, when the local model isn't sure about a date, or when the box has been off for more than 15 minutes.
+  - Claude takes an email when it has an image flyer or a scanned PDF, or when the local model isn't sure about a date. If Ollama itself is down while Mailbox is up, Claude takes over after 15 minutes.
   - The app shows who read each email and how many emails went each way this month.
 - **Adds to the calendar** when it's confident (80% by default, adjustable). Anything else goes to **Check**, where you can add, fix or skip it with one tap.
 - **Spots repeats and changes.** A third reminder about picture day isn't added again. A "swim moved to 6:15" email moves the existing event instead of adding a second one.
@@ -52,23 +52,23 @@ school / team / program emails
 ### 3. Texts (Twilio)
 Make a Twilio account and get a Canadian number. Put the Account SID, Auth Token and the number (e.g. `+16135550123`) in `.env`. While the account is still a trial, Twilio only texts numbers you've verified with them, so verify both phones or upgrade.
 
-### 4. The local model (on the box)
+### 4. The local model
+In Konsole on the box:
 ```
 ollama pull hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M
 ```
-Ollama must be reachable from the NAS on port 11434. On the box:
-```
-firewall-cmd --permanent --add-port=11434/tcp && firewall-cmd --reload
-```
-Ollama also has to listen on the network, not just localhost: `OLLAMA_HOST=0.0.0.0` in its systemd service.
+Mailbox reaches Ollama through `host.containers.internal:11434`, the same way your other containers reach host services. No extra ports are needed.
 
-### 5. Run it on the Synology
-```
+### 5. Run it on the box (Arcane)
+1. Make the folders: `mkdir -p ~/stacks/mailbox/data`
+2. In Arcane, create a project called **mailbox** from `compose.yaml` and put the `.env` contents in its env file.
+3. Open the port for your phones and PC: `firewall-cmd --permanent --add-port=8686/tcp && firewall-cmd --reload`
+4. Make sure containers come back after a reboot: `systemctl --user enable --now podman-restart.service`. This handles containers with `restart: always`.
 mkdir -p /volume1/docker/mailbox && cd /volume1/docker/mailbox
 # copy compose.yaml here, and .env.example as .env, then fill it in
 docker compose up -d
 ```
-Open `http://192.168.4.21:8686`. In **Setup**, add the kids (name plus school, grade, teacher, teams), add both phones, and send a test text.
+Open `http://192.168.4.25:8686` (or add `mailbox.mackenzie.house` to Caddy). In **Setup**, add the kids (name plus school, grade, teacher, teams), add both phones, and send a test text.
 
 Leave `DRY_RUN=1` for the first few days. Everything still gets read and shows up in the app, but nothing touches the calendar and texts are only logged. When the results look right, set `DRY_RUN=0` and restart.
 

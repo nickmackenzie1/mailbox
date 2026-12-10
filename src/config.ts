@@ -37,7 +37,7 @@ export const config = {
   },
 
   ollama: {
-    url: env("OLLAMA_URL", "http://192.168.4.25:11434"),
+    url: env("OLLAMA_URL", "http://host.containers.internal:11434"),
     model: env("OLLAMA_MODEL", "hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"),
     numCtx: num("OLLAMA_NUM_CTX", 16384),
   },
