@@ -72,30 +72,31 @@ const TODO_KINDS = ["deadline", "form", "payment", "bring"];
 let tab = location.hash.slice(1) || "today";
 let mailFilter = "relevant";
 let people = [];
-document.querySelectorAll(".tabs button").forEach((b) =>
-  b.addEventListener("click", () => { tab = b.dataset.tab; location.hash = tab; render(); }),
-);
-
-async function render() {
-  const more = $("#more-nav"); if(more) more.classList.toggle("on",["setup","activity"].includes(tab));
-  document.querySelectorAll(".tabs button[data-tab]").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
-  refreshStatus();
-  try {
-    people = await api("/recipients");
-    if (tab === "today") await renderToday();
-    else if (tab === "review") await renderReview();
-    else if (tab === "todo") await renderTodo();
-    else if (tab === "upcoming") await renderCalendar();
-    else if (tab === "ask") await renderAsk();
-    else if (tab === "family") await renderFamily();
-    else if (tab === "activity") await renderActivity();
-    else if (tab === "inbox") await renderInbox();
-    else await renderSetup();
-  } catch (e) {
-    view.innerHTML = `<div class="empty"><strong>Couldn't load that</strong>${esc(e.message)}</div>`;
+let renderedTab=null, rendering=false, renderPending=false;
+const validTabs=new Set(["today","review","todo","upcoming","inbox","setup","ask","family","activity"]);
+function navigate(next){if(!validTabs.has(next)||next===tab)return;tab=next;location.hash=next;render()}
+document.querySelectorAll(".tabs button[data-tab]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.tab)));
+window.addEventListener("hashchange",()=>{const next=location.hash.slice(1)||"today";if(validTabs.has(next)&&next!==tab){tab=next;render()}});
+async function render(){
+ if(rendering){renderPending=true;return}
+ rendering=true;
+ const target=tab, changed=renderedTab!==target;
+ document.querySelectorAll(".tabs button[data-tab]").forEach(b=>{b.classList.toggle("on",b.dataset.tab===target);b.setAttribute("aria-selected",String(b.dataset.tab===target))});
+ view.setAttribute("aria-busy","true");
+ document.body.classList.add("page-loading");
+ refreshStatus();
+ try{
+  if(!people.length||target==="setup")people=await api("/recipients");
+  if(tab!==target)return;
+  const pages={today:renderToday,review:renderReview,todo:renderTodo,upcoming:renderCalendar,ask:renderAsk,family:renderFamily,activity:renderActivity,inbox:renderInbox,setup:renderSetup};
+  await (pages[target]||renderToday)();
+  if(tab===target){
+   renderedTab=target;
+   if(changed){window.scrollTo({top:0,behavior:"instant"});view.classList.remove("page-enter");void view.offsetWidth;view.classList.add("page-enter")}
   }
+ }catch(e){if(tab===target)view.innerHTML=`<div class="empty"><strong>Couldn't load that</strong>${esc(e.message)}</div>`}
+ finally{rendering=false;view.removeAttribute("aria-busy");document.body.classList.remove("page-loading");if(renderPending||tab!==target){renderPending=false;render()}}
 }
-
 async function refreshStatus() {
   try {
     const s = await api("/status");
