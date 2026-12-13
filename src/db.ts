@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 
--- "Always ignore this sender" / "this sender is always about Mia". sender is an address or @domain.
+-- "Always ignore this sender" / "this sender is always about Alex". sender is an address or @domain.
 CREATE TABLE IF NOT EXISTS sender_rules (
   id INTEGER PRIMARY KEY,
   sender TEXT NOT NULL UNIQUE,
@@ -146,10 +146,10 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   morning_text_time: "07:00",
   registration_lead_minutes: "10", // text this long before registration opens
   replies_on: "1",               // read texts sent back to the Mailbox number
-  school_feed_url: "webcal://amherstviewps.limestone.on.ca/api/v1/feed", // school calendar, re-checked nightly
+  school_feed_url: "", // school calendar, re-checked nightly
   school_feed_others: "check",   // other school events (meetings, webinars): check = ask in Check · skip = ignore
   pool_on: "1",                  // keep the drop-in swim schedule on its own calendar
-  pool_page_url: "https://www.loyalist.ca/explore-and-play/recreation/aquatics-and-swimming/drop-in-swimming-programs/",
+  pool_page_url: "",
   pool_calendar: "Pool",         // iCloud calendar for swims (make it and share it, like Kids)
   pool_types: "public,parent,tot,leisure,toonie", // which sessions count as family swims
 };
