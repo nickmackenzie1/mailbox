@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0b0b" />
+  <meta name="theme-color" content="#0e0e14" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Mailbox" />
@@ -18,19 +18,20 @@
     <div class="brand">
       <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="/icon.svg#m"/></svg>
       <div>
-        <h1>MAILBOX</h1>
-        <p class="sub">the House · school · sports</p>
+        <h1>Mailbox<span class="brand-period">.</span></h1>
+        <p class="sub">Your family, organized.</p>
       </div>
     </div>
     <div id="health" class="health" title="Status"></div>
   </header>
 
-  <nav class="tabs" role="tablist">
-    <button data-tab="review" role="tab">Check <span id="reviewCount" class="badge" hidden></span></button>
-    <button data-tab="todo" role="tab">To do <span id="todoCount" class="badge" hidden></span></button>
-    <button data-tab="upcoming" role="tab">Coming</button>
-    <button data-tab="inbox" role="tab">Mail</button>
-    <button data-tab="setup" role="tab">Setup</button>
+  <nav class="tabs" role="tablist" aria-label="Mailbox navigation">
+    <button data-tab="today" role="tab"><span class="nav-icon" aria-hidden="true">⌂</span>Today</button>
+    <button data-tab="review" role="tab"><span class="nav-icon" aria-hidden="true">✓</span>Check <span id="reviewCount" class="badge" hidden></span></button>
+    <button data-tab="todo" role="tab"><span class="nav-icon" aria-hidden="true">☷</span>To do <span id="todoCount" class="badge" hidden></span></button>
+    <button data-tab="upcoming" role="tab"><span class="nav-icon" aria-hidden="true">▦</span>Calendar</button>
+    <button data-tab="inbox" role="tab"><span class="nav-icon" aria-hidden="true">✉</span>Mail</button>
+    <button data-tab="setup" role="tab"><span class="nav-icon" aria-hidden="true">⚙</span>Setup</button>
   </nav>
 
   <main id="view"></main>
