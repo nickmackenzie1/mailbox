@@ -13,10 +13,10 @@ import { errMsg } from "./log.js";
 export function buildRawEmail(opts: { subject: string; text: string; attachment?: { filename: string; contentType: string; data: Buffer } }): Buffer {
   const boundary = "mb-" + crypto.randomBytes(8).toString("hex");
   const head = [
-    "From: Mailbox <mailbox@mackenzie.house>",
+    "From: Mailbox <mailbox@example.invalid>",
     `Subject: ${opts.subject}`,
     `Date: ${new Date().toUTCString()}`,
-    `Message-ID: <${crypto.randomUUID()}@mailbox.mackenzie.house>`,
+    `Message-ID: <${crypto.randomUUID()}@mailbox.example.invalid>`,
     "MIME-Version: 1.0",
   ];
   if (!opts.attachment) return Buffer.from([...head, "Content-Type: text/plain; charset=utf-8", "", opts.text, ""].join("\r\n"));
