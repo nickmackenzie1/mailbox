@@ -44,20 +44,20 @@ school / team / program emails
   - anything else is a question, e.g. "what's on Thursday?"
 
   Mailbox asks Twilio for replies every minute, so the box never has to be reachable from the internet.
-- **Learns from your fixes.** Change which kid an email was about and that sender is remembered. From any email you can also choose "always about Mia" or "always ignore".
-- **Follows the school's own calendar.** Mailbox reads Amherstview PS's Subscribe link (`webcal://amherstviewps.limestone.on.ca/api/v1/feed`) every night:
+- **Learns from your fixes.** Change which kid an email was about and that sender is remembered. From any email you can also choose "always about Alex" or "always ignore".
+- **Follows the school's own calendar.** Mailbox reads a configured school calendar Subscribe link every night:
   - PA days, holidays and breaks go on the calendar as "No school".
   - If the school moves a date, the event moves too.
   - Other school events, like SAC meetings and webinars, go to Check (or are ignored, if you choose that).
 
   You can also upload an `.ics` file or a board PDF, and there's a built-in 2026–27 list as a fallback. Weekly things like skating become one repeating event.
-- **Pool.** The family drop-in swims (Public, Toonie, Parent & Tot, Leisure) from Loyalist Township's schedule go on their own "Pool" calendar as weekly events, with the pre-register link. The page is checked daily, and when a new season's schedule goes up, Claude reads the picture and the calendar is redone. You can also ask by text: "when's public swim Saturday?"
+- **Pool.** The family drop-in swims (Public, Toonie, Parent & Tot, Leisure) from a configured recreation schedule go on their own "Pool" calendar as weekly events, with the pre-register link. The page is checked daily, and when a new season's schedule goes up, Claude reads the picture and the calendar is redone. You can also ask by text: "when's public swim Saturday?"
 - **Who's taking them.** Tap a name on an event, or text `ME 9`. If someone adds their own iCloud login in Setup (read-only), Mailbox warns when the driver is busy then, or when everyone is.
 
 ## Setup (one time)
 
 ### 1. A dedicated inbox
-1. Make a new Gmail, e.g. `mackenzie.mailbox@gmail.com`. Turn on 2-Step Verification, then create an **app password** (Google Account → Security → App passwords). That goes in `IMAP_PASSWORD`.
+1. Make a new Gmail, e.g. `family.mailbox@example.com`. Turn on 2-Step Verification, then create an **app password** (Google Account → Security → App passwords). That goes in `IMAP_PASSWORD`.
 2. In **your** Gmail and **your wife's**, set up forwarding: Settings → *Forwarding and POP/IMAP* → *Add a forwarding address* → the Mailbox Gmail. Google emails a confirmation code to the Mailbox Gmail; sign into it once to grab the code.
 3. Still in each of your Gmails, make a filter (*Settings → Filters → Create*):
    - From: `@yourschoolboard.ca OR @yourswimclub.ca OR teamsnap.com`, using your real senders. Add more as new ones show up.
@@ -67,10 +67,10 @@ school / team / program emails
 ### 2. The calendar (iCloud)
 1. On your iPhone, in Calendar, go to *Calendars → Add Calendar*. Name it **Kids**, then tap ⓘ → *Add Person* → your wife. She accepts, and it's on her phone too. Do the same for a second calendar called **Pool**, for the swim schedule.
 2. At account.apple.com → *Sign-In and Security* → *App-Specific Passwords*, make one called "Mailbox". Put your Apple ID email in `CALDAV_USER` and that password in `CALDAV_PASSWORD`.
-3. After it's running: **Setup → Find my calendars** should list "Kids".
+3. Configure the school feed and recreation schedule URLs in Setup. After it's running: **Setup → Find my calendars** should list "Kids".
 
 ### 3. Snow days
-Sign up for Tri-Board's bus status alerts in their Student Portal, using the Mailbox address (or forward the alerts to it). Put the bus route in the kid's details in Setup. Cancellations and closures are treated as urgent.
+Sign up for your local transportation provider's bus status alerts in their Student Portal, using the Mailbox address (or forward the alerts to it). Put the bus route in the kid's details in Setup. Cancellations and closures are treated as urgent.
 
 ### 4. Texts (Twilio)
 Make a Twilio account and get a Canadian number. Put the Account SID, Auth Token and the number (e.g. `+16135550123`) in `.env`. While the account is still a trial, Twilio only texts numbers you've verified with them, so verify both phones or upgrade.
@@ -88,7 +88,7 @@ Mailbox reaches Ollama through `host.containers.internal:11434`, the same way yo
 3. Open the port for your phones and PC: `firewall-cmd --permanent --add-port=8686/tcp && firewall-cmd --reload`
 4. Make sure containers come back after a reboot: `systemctl --user enable --now podman-restart.service`. This handles containers with `restart: always`.
 
-Open `http://192.168.4.25:8686` (or add `mailbox.mackenzie.house` to Caddy). In **Setup**, add the kids (name plus school, grade, teacher, teams), add both phones, and send a test text.
+Open `http://YOUR_SERVER_IP:8686` (or add `mailbox.example.invalid` to Caddy). In **Setup**, add the kids (name plus school, grade, teacher, teams), add both phones, and send a test text.
 
 Leave `DRY_RUN=1` for the first few days. Everything still gets read and shows up in the app, but nothing touches the calendar and texts are only logged. When the results look right, set `DRY_RUN=0` and restart.
 
