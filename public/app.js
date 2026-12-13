@@ -84,7 +84,10 @@ async function render() {
     if (tab === "today") await renderToday();
     else if (tab === "review") await renderReview();
     else if (tab === "todo") await renderTodo();
-    else if (tab === "upcoming") await renderUpcoming();
+    else if (tab === "upcoming") await renderCalendar();
+    else if (tab === "ask") await renderAsk();
+    else if (tab === "family") await renderFamily();
+    else if (tab === "activity") await renderActivity();
     else if (tab === "inbox") await renderInbox();
     else await renderSetup();
   } catch (e) {
@@ -306,7 +309,8 @@ async function openMail(id) {
     <p class="meta" style="text-align:center">${esc(e.from_name || "")} &lt;${esc(e.from_addr)}&gt;<br>${esc(e.engine ? `Read by ${e.engine}${e.engine_note ? " — " + e.engine_note : ""}` : "")}</p>
     ${e.summary ? `<p class="summary">${esc(e.summary)}</p>` : ""}
     ${atts ? `<label>Attachments</label><div class="meta">${atts}</div>` : ""}
-    <label>Email</label><pre class="body">${esc(e.body_text)}</pre>
+    <h3>Extracted actions</h3>${e.items.map(i=>`<div class="dashboard-event"><div><strong>${esc(title(i))}</strong><div class="meta">${esc(when(i))} · ${esc(i.status)}</div></div><button type="button" class="btn" data-item="${i.id}">Details</button></div>`).join("") || `<p class="meta">No actions extracted.</p>`}
+    <details><summary>Original email</summary><pre class="body">${esc(e.body_text)}</pre></details>
     ${e.from_addr ? `<label>Mail from ${esc(e.from_addr)}</label>
     <div class="seg">
       ${kids.map((k) => `<button type="button" class="btn" data-rule-kid="${esc(k.name)}">Always ${esc(k.name)}</button>`).join("")}
@@ -321,6 +325,7 @@ async function openMail(id) {
     <p class="hint" style="text-align:center">Reading again takes its events off the calendar first, then redoes them.</p>`, (v) => {
     if (v === "local" || v === "claude") act(async () => { toast("Reading…"); await api(`/emails/${id}/reprocess`, { body: { engine: v } }); }, "Done");
   });
+  body.querySelectorAll("[data-item]").forEach(b=>b.onclick=()=>{ $("#dlg").close(); openEvent(e.items.find(i=>String(i.id)===b.dataset.item)); });
   body.querySelectorAll("[data-rule-kid]").forEach((b) => (b.onclick = () => {
     $("#dlg").close();
     act(() => api("/rules", { body: { sender: e.from_addr, kid: b.dataset.ruleKid } }), `Mail from ${e.from_addr} is always about ${b.dataset.ruleKid}`);
@@ -538,4 +543,36 @@ async function renderToday() {
   <div class="dashboard-grid"><section class="card dashboard-panel"><h2>Today</h2>${eventList(on(today))}</section><section class="card dashboard-panel"><h2>Tomorrow</h2>${eventList(on(next))}</section><section class="card dashboard-panel"><h2>Needs attention</h2>${due.length ? due.map(i=>`<div class="dashboard-event"><button class="tick" data-done="${i.id}" aria-label="Complete task"></button><div><strong>${esc(title(i))}</strong><div class="meta ${dueClass(i.date)}">${esc(niceDate(i.date))}</div></div></div>`).join("") : '<p class="meta">No tasks due today or tomorrow.</p>'}<button class="btn ghost" data-go="todo">All tasks →</button></section><section class="card dashboard-panel"><h2>Check your mail</h2><p class="meta">${review.length ? review.length+" items are waiting for your review." : "You are all caught up."}</p><button class="btn ghost" data-go="review">Review items →</button></section></div>`;
   view.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
   view.querySelectorAll("[data-done]").forEach(b=>b.onclick=()=>act(()=>api("/items/"+b.dataset.done+"/done",{body:{done:true}}),"Done"));
+}
+
+let calendarMode="month", calendarAnchor=new Date();
+const isoDay=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+function kidColor(k){return ["#ffab84","#9fc8ff","#86dab9","#d5a6ff","#f2d27c"][Array.from(k||"").reduce((a,x)=>a+x.charCodeAt(0),0)%5]}
+async function renderCalendar(){
+ const start=new Date(calendarAnchor); if(calendarMode==="month")start.setDate(1); if(calendarMode!=="agenda")start.setDate(start.getDate()-start.getDay());
+ const count=calendarMode==="month"?42:calendarMode==="week"?7:30;
+ const items=await api("/items?start="+isoDay(start)+"&days="+count); if(tab!=="upcoming")return;
+ const dates=Array.from({length:count},(_,n)=>{const d=new Date(start);d.setDate(d.getDate()+n);return d});
+ view.innerHTML=`<div class="calendar-head"><h2>${esc(calendarAnchor.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}</h2><div class="row"><button class="btn" data-shift="-1">←</button><button class="btn" data-now>Today</button><button class="btn" data-shift="1">→</button></div><div class="row">${["month","week","agenda"].map(m=>`<button class="btn ${m===calendarMode?"primary":""}" data-mode="${m}">${m}</button>`).join("")}</div></div><div class="calendar-grid ${calendarMode}">${dates.map(d=>{const day=isoDay(d);return `<section class="calendar-cell ${day===todayIso()?"current":""}"><strong>${esc(d.toLocaleDateString(undefined,{weekday:"short",day:"numeric"}))}</strong>${items.map((i,n)=>({i,n})).filter(({i})=>i.on===day).map(({i,n})=>`<button class="calendar-event" style="--kid:${kidColor(i.kid)}" data-event="${n}">${i.no_school?"No school · ":""}${esc(i.start_time?niceTime(i.start_time)+" ":"")}${esc(title(i))}${i.driver?" · "+esc(i.driver):""}${i.conflict?" ⚠":""}</button>`).join("")}</section>`}).join("")}</div>`;
+ view.querySelectorAll("[data-event]").forEach(b=>b.onclick=()=>openEvent(items[Number(b.dataset.event)]));
+ view.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{calendarMode=b.dataset.mode;render()});
+ view.querySelectorAll("[data-shift]").forEach(b=>b.onclick=()=>{const n=Number(b.dataset.shift);if(calendarMode==="month"){calendarAnchor.setDate(1);calendarAnchor.setMonth(calendarAnchor.getMonth()+n)}else calendarAnchor.setDate(calendarAnchor.getDate()+n*count);render()});
+ view.querySelector("[data-now]").onclick=()=>{calendarAnchor=new Date();render()};
+}
+async function renderAsk(){
+ view.innerHTML=`<section class="today-hero"><div class="eyebrow">LOCAL AI · PRIVATE</div><h2>Ask Mailbox.</h2><p>Find answers in your family calendar and outstanding tasks.</p></section><div class="card ask-card"><div class="row">${["What do the kids need tomorrow?","Are there any school payments outstanding?","When is the next PA day?","Do we have anything planned this weekend?"].map(q=>`<button class="btn" data-question="${esc(q)}">${esc(q)}</button>`).join("")}</div><form id="ask-form"><label>Your question</label><textarea required maxlength="1000" name="question"></textarea><button class="btn primary" type="submit">Ask Mailbox</button></form><div id="answer" role="status" class="summary"></div></div>`;
+ const form=$("#ask-form");view.querySelectorAll("[data-question]").forEach(b=>b.onclick=()=>{form.elements.question.value=b.dataset.question;form.requestSubmit()});
+ form.onsubmit=async e=>{e.preventDefault();const answer=$("#answer"),button=form.querySelector("[type=submit]");button.disabled=true;answer.textContent="Thinking locally…";try{const r=await api("/ask",{body:{question:form.elements.question.value}});answer.textContent=r.answer}catch(e){answer.textContent=e.message}finally{button.disabled=false}};
+}
+async function renderFamily(){
+ const [kids,events,todos]=await Promise.all([api("/kids"),api("/items?days=30"),api("/todos")]);if(tab!=="family")return;
+ view.innerHTML=`<h2 class="section-title">Your family</h2><div class="dashboard-grid">${kids.map(k=>`<section class="card"><h2 style="color:${kidColor(k.name)}">${esc(k.name)}</h2><p class="meta">${esc(k.details||"No profile details yet")}</p><h3>Upcoming</h3>${events.filter(i=>i.kid===k.name).slice(0,6).map(i=>`<p>${esc(title(i))}<span class="meta"> · ${esc(niceDate(i.on))}</span></p>`).join("")||"Nothing scheduled."}<h3>Outstanding tasks</h3>${todos.open.filter(i=>i.kid===k.name).map(i=>`<p>${esc(i.title)}</p>`).join("")||"All caught up."}</section>`).join("")}</div><button class="btn" id="family-settings">Manage family profiles</button>`;
+ $("#family-settings").onclick=()=>{tab="setup";location.hash=tab;render()};
+}
+async function renderActivity(){
+ const [s,emails]=await Promise.all([api("/status"),api("/emails?show=all")]);if(tab!=="activity")return;
+ view.innerHTML=`<h2 class="section-title">Processing centre</h2><div class="dashboard-stats">${[[s.counts.waiting,"Waiting"],[s.counts.errors,"Errors"],[s.counts.thisMonthLocal,"Local AI this month"]].map(([n,t])=>`<div class="dashboard-stat"><strong>${n}</strong><span>${t}</span></div>`).join("")}</div><button class="btn primary" id="poll-now">Check inbox now</button><p class="meta">Recent email processing outcomes · ${esc(s.lastPoll||"No poll recorded")}</p>${emails.map(e=>`<article class="card"><h3>${esc(e.subject)}</h3><div class="meta">${esc(e.status)} · ${esc(e.engine||"Not assigned")}</div>${e.error?`<p class="warn">${esc(e.error)}</p>`:""}<div class="row"><button class="btn" data-mail="${e.id}">Details</button>${["error","waiting"].includes(e.status)?`<button class="btn" data-retry="${e.id}">Retry</button>`:""}</div></article>`).join("")}`;
+ $("#poll-now").onclick=()=>act(()=>api("/check-now",{body:{}}),"Inbox checked");
+ view.querySelectorAll("[data-mail]").forEach(b=>b.onclick=()=>openMail(b.dataset.mail));
+ view.querySelectorAll("[data-retry]").forEach(b=>b.onclick=()=>{if(confirm("Reprocess this email? Existing calendar items may be replaced."))act(()=>api("/emails/"+b.dataset.retry+"/reprocess",{body:{}}),"Reprocessed")});
 }
