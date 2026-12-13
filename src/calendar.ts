@@ -152,7 +152,7 @@ export function buildIcs(item: ItemRow, email: Pick<EmailRow, "subject" | "from_
 }
 
 export function newUid() {
-  return `${crypto.randomUUID()}@mailbox.mackenzie.house`;
+  return `${crypto.randomUUID()}@mailbox.example.invalid`;
 }
 
 /** Create the event (or replace it, if the item already has one). Returns where it lives. */
