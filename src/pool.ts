@@ -117,7 +117,7 @@ export function wanted(type: string, note: string | null): boolean {
   return picks.some((p) => t.includes(p));
 }
 
-const PLACE = "Barr Homes Aquatic Centre, 322 Amherst Drive, Amherstview";
+const PLACE = "";
 
 function sessionIcs(s: Omit<PoolSession, "id" | "on_calendar" | "cal_url">, uid: string, closed: string[], register: string | null): string | null {
   const today = DateTime.now().setZone(config.tz).startOf("day");
@@ -138,7 +138,7 @@ function sessionIcs(s: Omit<PoolSession, "id" | "on_calendar" | "cal_url">, uid:
     s.note,
     s.pool,
     "Pre-register up to a week ahead (residents)" + (register ? `: ${register}` : "."),
-    "Schedule can change — check cancellations on loyalist.ca before going.",
+    "Schedule can change — check the recreation provider's website before going.",
     "Added by Mailbox from the township's drop-in schedule",
   ].filter(Boolean).join("\n");
   const title = s.type.replace(/\bswims?\b/i, "swim").replace(/^(.)/, (c) => c.toUpperCase());
@@ -148,7 +148,7 @@ function sessionIcs(s: Omit<PoolSession, "id" | "on_calendar" | "cal_url">, uid:
     `RRULE:FREQ=WEEKLY;UNTIL=${until}`,
     ...(exdates.length ? [`EXDATE:${exdates.join(",")}`] : []),
     `SUMMARY:${icsText(title + (s.note && /toonie|sensory/i.test(s.note) ? ` (${s.note})` : ""))}`,
-    `LOCATION:${icsText(PLACE)}`,
+    `LOCATION:${icsText(s.pool || PLACE)}`,
     `DESCRIPTION:${icsText(notes)}`,
     "TRANSP:TRANSPARENT",
     "END:VEVENT", "END:VCALENDAR",
@@ -172,7 +172,7 @@ export async function applySchedule(r: Read, register: string | null) {
     let url: string | null = null;
     let uid: string | null = null;
     if (wanted(s.type, s.note)) {
-      uid = `pool-${crypto.randomUUID()}@mailbox.mackenzie.house`;
+      uid = `pool-${crypto.randomUUID()}@mailbox.example.invalid`;
       const ics = sessionIcs(row, uid, r.closed_dates, register);
       if (ics) {
         url = await putIcs(cal, uid, ics);
