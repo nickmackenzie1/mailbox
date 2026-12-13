@@ -3,11 +3,11 @@
   "short_name": "Mailbox",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#101714",
-  "theme_color": "#101714",
+  "background_color": "#0e0e14",
+  "theme_color": "#0e0e14",
   "icons": [
     {
-      "src": "/icon.svg?v=3",
+      "src": "/icon.svg?v=6",
       "sizes": "any",
       "type": "image/svg+xml"
     }
