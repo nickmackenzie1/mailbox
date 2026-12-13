@@ -547,7 +547,7 @@ async function renderToday() {
 
 let calendarMode="month", calendarAnchor=new Date();
 const isoDay=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
-function kidColor(k){return ["#ffab84","#9fc8ff","#86dab9","#d5a6ff","#f2d27c"][Array.from(k||"").reduce((a,x)=>a+x.charCodeAt(0),0)%5]}
+function kidColor(k){return ["#9bc9ad","#9fc8ff","#86dab9","#d5a6ff","#f2d27c"][Array.from(k||"").reduce((a,x)=>a+x.charCodeAt(0),0)%5]}
 async function renderCalendar(){
  const start=new Date(calendarAnchor); if(calendarMode==="month")start.setDate(1); if(calendarMode!=="agenda")start.setDate(start.getDate()-start.getDay());
  const count=calendarMode==="month"?42:calendarMode==="week"?7:30;
