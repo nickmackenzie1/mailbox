@@ -395,7 +395,7 @@ async function renderSetup() {
       ${check("replies_on", "Read replies sent to the Mailbox number")}
       <p class="cmds">DONE 12 · ADD 14 · SKIP 14 · ME 9 · TODO · or ask “what's on Thursday?”</p>
       <label>Try one (answers as ${esc(people[0]?.name || "the first person")}, nothing is texted)</label>
-      <div class="row" style="margin-top:4px"><input type="text" id="tryText" placeholder="what does Mia need tomorrow?"><button class="btn" id="tryBtn">Try</button></div>
+      <div class="row" style="margin-top:4px"><input type="text" id="tryText" placeholder="what does Alex need tomorrow?"><button class="btn" id="tryBtn">Try</button></div>
       <pre class="body" id="tryOut" hidden></pre>
     </div>
 
@@ -495,7 +495,7 @@ function kidDialog(k) {
   dialog(`<h2>${k.id ? "Edit" : "Add a kid"}</h2>
     <label>First name</label><input type="text" name="name" value="${esc(k.name)}" required>
     <label>Anything that shows up in their emails</label>
-    <textarea name="details" placeholder="JK at Amherstview PS (Limestone DSB), Ms. Smith's class, bus route 123 · U6 soccer (Blue) · Saturday swim at the Y">${esc(k.details)}</textarea>
+    <textarea name="details" placeholder="JK at Example Public School, Ms. Smith's class, bus route 123 · U6 soccer (Blue) · Saturday swim at the Y">${esc(k.details)}</textarea>
     <p class="hint">School, grade, teacher, bus route, teams, programs, daycare room. This is what lets Mailbox tell whose email it is. Skip birthdays and health info.</p>
     <div class="row center"><button class="btn ghost" value="cancel">Cancel</button><button class="btn primary" value="save">Save</button></div>`,
     (v, body) => v === "save" && act(() => api("/kids", { body: { id: k.id, ...Object.fromEntries(new FormData(body)) } }), "Saved"));
