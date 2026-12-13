@@ -77,7 +77,8 @@ document.querySelectorAll(".tabs button").forEach((b) =>
 );
 
 async function render() {
-  document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
+  const more = $("#more-nav"); if(more) more.classList.toggle("on",["setup","activity"].includes(tab));
+  document.querySelectorAll(".tabs button[data-tab]").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", String(b.dataset.tab === tab)); });
   refreshStatus();
   try {
     people = await api("/recipients");
@@ -575,8 +576,10 @@ async function renderAsk(){
 }
 async function renderFamily(){
  const [kids,events,todos]=await Promise.all([api("/kids"),api("/items?days=30"),api("/todos")]);if(tab!=="family")return;
- view.innerHTML=`<h2 class="section-title">Your family</h2><div class="dashboard-grid">${kids.map(k=>`<section class="card"><h2 style="color:${kidColor(k.name)}">${esc(k.name)}</h2><p class="meta">${esc(k.details||"No profile details yet")}</p><h3>Upcoming</h3>${events.filter(i=>i.kid===k.name).slice(0,6).map(i=>`<p>${esc(title(i))}<span class="meta"> · ${esc(niceDate(i.on))}</span></p>`).join("")||"Nothing scheduled."}<h3>Outstanding tasks</h3>${todos.open.filter(i=>i.kid===k.name).map(i=>`<p>${esc(i.title)}</p>`).join("")||"All caught up."}</section>`).join("")}</div><button class="btn" id="family-settings">Manage family profiles</button>`;
+ view.innerHTML=`<div class="calendar-head"><div><div class="eyebrow">YOUR HOUSEHOLD</div><h2>Family.</h2></div><button class="btn" id="family-settings">Manage profiles</button></div><div class="dashboard-grid">${kids.map(k=>{const upcoming=events.filter(i=>i.kid===k.name),tasks=todos.open.filter(i=>i.kid===k.name);return `<section class="card family-profile"><div class="family-heading"><div class="family-avatar" style="--kid:${kidColor(k.name)}">${esc(k.name.slice(0,1).toUpperCase())}</div><div><h2>${esc(k.name)}</h2><p class="meta">${esc(k.details||"No profile details yet")}</p></div></div><div class="family-counts"><div><strong>${upcoming.length}</strong><span>Upcoming events</span></div><div><strong>${tasks.length}</strong><span>Open tasks</span></div></div><h3>Next 30 days</h3>${upcoming.slice(0,6).map(i=>`<button class="family-entry" data-family-event="${events.indexOf(i)}"><strong>${esc(title(i))}</strong><span class="meta">${esc(when(i,i.on))}</span></button>`).join("")||'<p class="meta">Nothing scheduled.</p>'}<h3>Outstanding tasks</h3>${tasks.map(i=>`<button class="family-entry" data-family-task="${todos.open.indexOf(i)}"><strong>${esc(i.title)}</strong><span class="meta">${esc(niceDate(i.date))}</span></button>`).join("")||'<p class="meta">All caught up.</p>'}</section>`}).join("")||'<div class="empty"><strong>No profiles yet</strong>Add your family in Manage profiles.</div>'}</div>`;
  $("#family-settings").onclick=()=>{tab="setup";location.hash=tab;render()};
+ view.querySelectorAll("[data-family-event]").forEach(b=>b.onclick=()=>openEvent(events[Number(b.dataset.familyEvent)]));
+ view.querySelectorAll("[data-family-task]").forEach(b=>b.onclick=()=>openEvent(todos.open[Number(b.dataset.familyTask)]));
 }
 async function renderActivity(){
  const [s,emails]=await Promise.all([api("/status"),api("/emails?show=all")]);if(tab!=="activity")return;
