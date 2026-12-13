@@ -67,7 +67,7 @@ export const SCHEMA = {
     kids: { type: "array", items: { type: "string" }, description: "Which of the family's kids this is about, by first name as given in the profile. Empty if it's for everyone or unclear." },
     category: { type: "string", enum: ["school", "sports", "program", "health", "daycare", "other"] },
     urgency: { type: "string", enum: ["none", "soon", "urgent"], description: "urgent = needs action or attendance within ~48 hours, or a cancellation/change for today or tomorrow. soon = action needed within about a week. none = everything else." },
-    alert_text: { type: ["string", "null"], description: "If urgency is soon or urgent: a text message under 280 characters, first names only, no greeting, e.g. 'Mia: pizza lunch form + $12 due Fri. Swim moved to 6:15 Thu.' Otherwise null." },
+    alert_text: { type: ["string", "null"], description: "If urgency is soon or urgent: a text message under 280 characters, first names only, no greeting, e.g. 'Alex: pizza lunch form + $12 due Fri. Swim moved to 6:15 Thu.' Otherwise null." },
     items: { type: "array", items: ITEM_SCHEMA, description: "Every concrete thing with a date. Leave out vague or undated things unless they need action (then use kind 'info' with no date)." },
   },
 };
