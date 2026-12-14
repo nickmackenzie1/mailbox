@@ -531,7 +531,7 @@ render();
 setInterval(refreshStatus, 60_000);
 
 async function renderToday() {
-  const [events, todos, review] = await Promise.all([api("/items?days=7"), api("/todos"), api("/items?view=review")]);
+  const [events, todos, review, briefing] = await Promise.all([api("/items?days=7"), api("/todos"), api("/items?view=review"), api("/briefing")]);
   if (tab !== "today") return;
   const today = todayIso();
   const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate()+1);
@@ -539,10 +539,16 @@ async function renderToday() {
   const on = (day) => events.filter(i => (i.occurrence_date || i.on || i.date) === day);
   const due = todos.open.filter(i => i.date && i.date <= next);
   const go = (t) => { tab=t; location.hash=t; render(); };
+  const counts=Object.fromEntries(briefing.counts.map(x=>[x.status,x.count]));
+  const read=(counts.processed||0)+(counts.ignored||0);
+  const problems=(counts.error||0)+(counts.waiting||0);
+  const sourceButton=(id,label)=>`<button class="brief-source" data-mail="${Number(id)}">${esc(label||"Original email")} ↗</button>`;
+  const intelligence=`<section class="card briefing"><div class="eyebrow">YOUR EMAIL BRIEFING · LAST 7 DAYS</div><h2>Worth knowing</h2><p class="meta">${read} emails processed or filtered${problems?" · "+problems+" waiting or failed":""}.</p>${briefing.notices.length?briefing.notices.map(n=>`<article class="brief-entry"><strong>${esc((n.kid?n.kid+": ":"")+n.title)}</strong>${n.notes?`<p>${esc(n.notes)}</p>`:""}${sourceButton(n.email_id,n.subject)}</article>`).join(""):'<p class="meta">No undated notices found this week.</p>'}<details class="brief-recent"><summary>Recent email summaries</summary>${briefing.recent.map(e=>`<article class="brief-entry"><strong>${esc(e.subject)}</strong><p>${esc(e.summary||"No summary available")}</p>${sourceButton(e.id,"Read original")}</article>`).join("")||'<p class="meta">No recent relevant emails.</p>'}</details></section>`;
   const eventList = (items) => items.length ? items.map(i => `<div class="dashboard-event"><span class="event-symbol">▦</span><div><strong>${esc(title(i))}</strong><div class="meta">${esc(i.start_time ? niceTime(i.start_time) : "All day")}${i.location ? " · "+esc(i.location) : ""}${i.driver ? " · "+esc(i.driver) : ""}</div></div></div>`).join("") : '<p class="meta">Nothing scheduled.</p>';
   view.innerHTML = `<section class="today-hero"><div class="eyebrow">YOUR FAMILY AT A GLANCE</div><h2>Good ${new Date().getHours()<12?"morning":new Date().getHours()<18?"afternoon":"evening"}.</h2><p>${esc(new Intl.DateTimeFormat(undefined,{weekday:"long",month:"long",day:"numeric"}).format(new Date()))} · Here's what needs your attention.</p><div class="row"><button class="btn primary" data-go="upcoming">View calendar</button><button class="btn" data-go="inbox">Open mail</button></div></section>
-  <div class="dashboard-stats">${[[on(today).length,"Today","upcoming"],[todos.open.length,"Open tasks","todo"],[review.length,"Needs review","review"]].map(([n,label,t])=>`<button class="dashboard-stat" data-go="${t}"><strong>${n}</strong><span>${label}</span><span class="stat-arrow">↗</span></button>`).join("")}</div>
+  ${intelligence}<div class="dashboard-stats">${[[on(today).length,"Today","upcoming"],[todos.open.length,"Open tasks","todo"],[review.length,"Needs review","review"]].map(([n,label,t])=>`<button class="dashboard-stat" data-go="${t}"><strong>${n}</strong><span>${label}</span><span class="stat-arrow">↗</span></button>`).join("")}</div>
   <div class="dashboard-grid"><section class="card dashboard-panel"><h2>Today</h2>${eventList(on(today))}</section><section class="card dashboard-panel"><h2>Tomorrow</h2>${eventList(on(next))}</section><section class="card dashboard-panel"><h2>Needs attention</h2>${due.length ? due.map(i=>`<div class="dashboard-event"><button class="tick" data-done="${i.id}" aria-label="Complete task"></button><div><strong>${esc(title(i))}</strong><div class="meta ${dueClass(i.date)}">${esc(niceDate(i.date))}</div></div></div>`).join("") : '<p class="meta">No tasks due today or tomorrow.</p>'}<button class="btn ghost" data-go="todo">All tasks →</button></section><section class="card dashboard-panel"><h2>Check your mail</h2><p class="meta">${review.length ? review.length+" items are waiting for your review." : "You are all caught up."}</p><button class="btn ghost" data-go="review">Review items →</button></section></div>`;
+  view.querySelectorAll("[data-mail]").forEach(b=>b.onclick=()=>openMail(Number(b.dataset.mail)));
   view.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
   view.querySelectorAll("[data-done]").forEach(b=>b.onclick=()=>act(()=>api("/items/"+b.dataset.done+"/done",{body:{done:true}}),"Done"));
 }
