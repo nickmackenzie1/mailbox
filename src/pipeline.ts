@@ -4,7 +4,7 @@ import { DateTime } from "luxon";
 import { config, has } from "./config.js";
 import { db, getSetting, ruleFor, TODO_KINDS, type EmailRow, type ItemRow, type Kid } from "./db.js";
 import { parseRaw, type IncomingEmail } from "./mail.js";
-import { prepare, withClaude, withLocal, ollamaUp, type Extraction, type KnownItem } from "./extract.js";
+import { prepare, withLocal, ollamaUp, type Extraction, type KnownItem } from "./extract.js";
 import { putEvent, deleteEvent, eventTitle } from "./calendar.js";
 import { checkConflict } from "./conflicts.js";
 import { queue } from "./sms.js";
@@ -62,54 +62,14 @@ export async function processEmail(id: number, force?: Engine): Promise<void> {
     const kids = db.prepare("SELECT * FROM kids ORDER BY id").all() as Kid[];
     const known = knownItems();
 
-    const mode = force ?? getSetting("ai_mode");
-    let engine = "";
-    let note = "";
-    let out: Awaited<ReturnType<typeof withClaude>> | null = null;
-
-    const claude = async (why: string, prefix = "") => {
-      if (!has.claude()) throw new Error(`needs Claude (${why}) but no ANTHROPIC_API_KEY is set`);
-      out = await withClaude(mail, prep, kids, known, hints);
-      engine = prefix + "claude";
-      note = why;
-    };
-
-    if (mode === "claude") {
-      await claude(force ? "you asked for Claude" : "Claude-only mode");
-    } else if (mode === "hybrid" && hints.schoolYear && has.claude()) {
-      await claude("school-year calendars are big tables");
-    } else if (mode === "local" || (mode === "hybrid" && !(prep.needsVision && has.claude()))) {
-      const up = await ollamaUp();
-      if (!up) {
-        const waited = DateTime.now().diff(DateTime.fromSQL(email.created_at, { zone: "utc" }), "minutes").minutes;
-        const limit = Number(getSetting("local_wait_minutes")) || 15;
-        if (mode === "hybrid" && has.claude() && waited >= limit) {
-          await claude(`the box was unreachable for ${Math.round(waited)} min`);
-        } else {
-          db.prepare("UPDATE emails SET status = 'waiting', error = NULL, engine_note = ? WHERE id = ?").run("waiting for the box to come back", id);
-          log("pipeline", `#${id} waiting for the box`);
-          return;
-        }
-      } else {
-        try {
-          out = await withLocal(mail, prep, kids, known, hints);
-          engine = "local";
-          note = prep.needsVision ? "has images/scans, but local-only mode" : "read on the box";
-        } catch (e) {
-          if (mode !== "hybrid" || !has.claude()) throw e;
-          await claude(`local model failed: ${errMsg(e)}`, "local→");
-        }
-        if (mode === "hybrid" && engine === "local" && has.claude()) {
-          const r = (out as unknown as { result: Extraction }).result;
-          const unsure = r.items.filter((i) => i.date && i.confidence < threshold());
-          if (unsure.length) await claude(`local model unsure about ${unsure.length} item(s)`, "local→");
-        }
-      }
-    } else {
-      await claude("image or scanned attachment");
+    if (!(await ollamaUp())) {
+      db.prepare("UPDATE emails SET status='waiting', error=NULL, engine_note=? WHERE id=?").run("Waiting for local Ollama",id);
+      return;
     }
-
-    const { result, tokensIn, tokensOut } = out!;
+    const engine = "local";
+    let note = "Read locally";
+    if (prep.needsVision) throw new Error("Attachment requires local vision or OCR; retained for review");
+    const { result, tokensIn, tokensOut } = await withLocal(mail, prep, kids, known, hints);
     let reviewIn = 0, reviewOut = 0;
     // Review readable mail locally before committing any calendar changes.
     if (engine === "local" && !hints.schoolYear) {
