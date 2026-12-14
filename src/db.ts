@@ -146,6 +146,7 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   morning_text_time: "07:00",
   registration_lead_minutes: "10", // text this long before registration opens
   replies_on: "1",               // read texts sent back to the Mailbox number
+  news_url: "", // public school news archive
   school_feed_url: "", // school calendar, re-checked nightly
   school_feed_others: "check",   // other school events (meetings, webinars): check = ask in Check · skip = ignore
   pool_on: "1",                  // keep the drop-in swim schedule on its own calendar
