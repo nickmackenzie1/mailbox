@@ -1,4 +1,3 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { DateTime } from "luxon";
 import { extractText, getDocumentProxy } from "unpdf";
 import { config } from "./config.js";
@@ -167,29 +166,6 @@ Subject: ${mail.subject}
 ${mail.text.slice(0, 60000)}`;
 }
 
-// ─── Claude ────────────────────────────────────────────────────────────────────
-
-export async function withClaude(mail: IncomingEmail, prep: Prepared, kids: Kid[], known: KnownItem[], hints: Hints = {}) {
-  const client = new Anthropic({ apiKey: config.anthropic.apiKey });
-  const blocks: Anthropic.ContentBlockParam[] = [];
-  for (const pdf of prep.pdfs) blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf.data.toString("base64") }, title: pdf.filename });
-  for (const img of prep.images) blocks.push({ type: "image", source: { type: "base64", media_type: img.mediaType, data: img.data.toString("base64") } });
-  for (const cal of prep.calendars) blocks.push({ type: "text", text: `Calendar attachment ${cal.filename}:\n${cal.text}` });
-  blocks.push({ type: "text", text: emailText(mail, kids, known, hints) });
-
-  const res = await client.messages.create({
-    model: config.anthropic.model,
-    max_tokens: hints.schoolYear ? 12000 : 4096,
-    system: SYSTEM + "\nRecord your answer with the record_email tool.",
-    tools: [{ name: "record_email", description: "Record what this email means for the family.", input_schema: SCHEMA as Anthropic.Tool.InputSchema }],
-    tool_choice: { type: "tool", name: "record_email" },
-    messages: [{ role: "user", content: blocks }],
-  });
-  const block = res.content.find((b) => b.type === "tool_use");
-  if (!block || block.type !== "tool_use") throw new Error("Claude didn't return a result");
-  return { result: normalize(block.input as Partial<Extraction>), tokensIn: res.usage.input_tokens, tokensOut: res.usage.output_tokens };
-}
-
 // ─── Local model on the box (Ollama) ───────────────────────────────────────────
 
 export async function ollamaUp(): Promise<boolean> {
@@ -280,7 +256,7 @@ export function normalize(x: Partial<Extraction>): Extraction {
 
 // ─── Questions sent by text ("what's on Thursday?") ───────────────────────────
 
-/** Answer a question from what Mailbox knows. Local first; Claude if the box is down and a key is set. */
+/** Answer a question from what Mailbox knows. Local only. */
 export async function answer(question: string, context: string): Promise<string> {
   const system = `You answer short questions from a parent about their kids' schedule, by text message. Use ONLY the schedule given. If it isn't there, say you don't see it. Reply in under 300 characters, plain text, no greeting.`;
   const user = `Today is ${DateTime.now().setZone(config.tz).toFormat("cccc, LLLL d, yyyy")}.\n\nSchedule and to-dos:\n${context}\n\nQuestion: ${question}`;
@@ -300,12 +276,8 @@ export async function answer(question: string, context: string): Promise<string>
       const text = j.message?.content?.trim();
       if (res.ok && text) return text.slice(0, 600);
     } catch {
-      /* fall through to Claude */
+      /* local model unavailable */
     }
   }
-  if (!config.anthropic.apiKey) return "Mailbox can't reach the box right now. Try again in a bit.";
-  const client = new Anthropic({ apiKey: config.anthropic.apiKey });
-  const res = await client.messages.create({ model: config.anthropic.model, max_tokens: 400, system, messages: [{ role: "user", content: user }] });
-  const block = res.content.find((b) => b.type === "text");
-  return block && block.type === "text" ? block.text.trim().slice(0, 600) : "Sorry, I couldn't answer that.";
+  return "Mailbox cannot reach the local model right now. Try again in a bit.";
 }
