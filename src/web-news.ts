@@ -8,7 +8,7 @@ export async function publicHtml(url: URL): Promise<string> {
   const [a,b,c] = address.split(".").map(Number);
   if (a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || b === 0 || (b === 88 && c === 99))) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19 || b === 51)) || (a === 203 && b === 0 && c === 113)) throw new Error("Non-public address");
   return new Promise((resolve,reject) => {
-    const req = request(url, { family: 4, autoSelectFamily: false, lookup: (_host, _opts, cb) => cb(null,address,4), headers: { "User-Agent": "Mailbox/1.0", Accept: "text/html" } }, res => {
+    const req = request(url, { family: 4, lookup: (_host, _opts, cb) => cb(null,address,4), headers: { "User-Agent": "Mailbox/1.0", Accept: "text/html" } }, res => {
       if (res.statusCode !== 200 || !String(res.headers["content-type"]).includes("text/html")) { res.resume(); reject(new Error("Expected HTML HTTP 200")); return; }
       const chunks: Buffer[] = []; let size = 0;
       res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 4_000_000) req.destroy(new Error("Page too large")); else chunks.push(chunk); });
