@@ -1,9 +1,9 @@
 // Pool: keep the township's drop-in swim schedule on its own iCloud calendar ("Pool").
 // The schedule is published as a picture of a table that changes every season, so:
 //   1. check the drop-in page daily for the current schedule file,
-//   2. when it changes, have Claude read it (PDF if there is one, else the image),
+//   2. when it changes, read it locally (PDF if there is one, else the image),
 //   3. write the family swims as weekly repeating events until the season ends.
-import Anthropic from "@anthropic-ai/sdk";
+import { extractText, getDocumentProxy } from "unpdf";
 import crypto from "node:crypto";
 import { DateTime } from "luxon";
 import { config, has } from "./config.js";
@@ -78,28 +78,18 @@ export function findSchedule(html: string, pageUrl: string) {
 }
 
 async function readSchedule(file: { url: string; data: Buffer; kind: "pdf" | "image"; mediaType: string }, season: string | null): Promise<Read> {
-  if (!has.claude()) throw new Error("reading the schedule picture needs Claude (ANTHROPIC_API_KEY)");
-  const client = new Anthropic({ apiKey: config.anthropic.apiKey });
-  const block: Anthropic.ContentBlockParam =
-    file.kind === "pdf"
-      ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: file.data.toString("base64") } }
-      : { type: "image", source: { type: "base64", media_type: file.mediaType as "image/jpeg", data: file.data.toString("base64") } };
-  const res = await client.messages.create({
-    model: config.anthropic.model,
-    max_tokens: 8000,
-    tools: [{ name: "record_schedule", description: "Record the weekly pool schedule.", input_schema: SCHEMA as Anthropic.Tool.InputSchema }],
-    tool_choice: { type: "tool", name: "record_schedule" },
-    messages: [{
-      role: "user",
-      content: [block, {
-        type: "text",
-        text: `This is a recreation centre's drop-in swim schedule: a weekly grid with one column per day. Read every session in every column, carefully matching each to its day's column. Today is ${DateTime.now().setZone(config.tz).toISODate()}.${season ? ` The website labels this schedule "${season}".` : ""} Use that and anything printed on the schedule for the season dates and the year.`,
-      }],
-    }],
-  });
-  const tool = res.content.find((b) => b.type === "tool_use");
-  if (!tool || tool.type !== "tool_use") throw new Error("Claude didn't read the schedule");
-  const r = tool.input as Read;
+  let content = "Read the weekly swim schedule. Match each session to its weekday column. Return only explicitly supported dates and times. Today: "+DateTime.now().setZone(config.tz).toISODate()+". Season label: "+(season ?? "unknown");
+  let images: string[] | undefined;
+  if (file.kind === "pdf") {
+    const doc = await getDocumentProxy(new Uint8Array(file.data));
+    const extracted = await extractText(doc,{mergePages:true});
+    if (extracted.text.trim().length < 200) throw new Error("PDF needs local OCR; use the schedule image instead");
+    content += "\nPDF text (verify weekday associations; do not guess):\n"+extracted.text;
+  } else images = [file.data.toString("base64")];
+  const res = await fetch(new URL("/api/chat",config.ollama.url),{method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(600000),body:JSON.stringify({model:images ? (process.env.OLLAMA_VISION_MODEL || config.ollama.model) : config.ollama.model,stream:false,think:false,format:SCHEMA,options:{temperature:0,num_ctx:config.ollama.numCtx},messages:[{role:"user",content,images}]})});
+  if(!res.ok) throw new Error("Local schedule reader HTTP "+res.status);
+  const json = await res.json() as {message?:{content?:string}};
+  const r = JSON.parse(json.message?.content ?? "") as Read;
   const ok = /^\d{4}-\d{2}-\d{2}$/;
   if (!ok.test(r.season_start) || !ok.test(r.season_end)) throw new Error("couldn't tell what dates the schedule covers");
   return {
@@ -210,6 +200,7 @@ export async function syncPool(force = false) {
   }
   const kind = found.pdf ? "pdf" : "image";
   const r = await readSchedule({ url: fileUrl, data, kind, mediaType: res.headers.get("content-type") || "image/jpeg" }, found.season);
+  if (!r.sessions.length || !DateTime.fromISO(r.season_start).isValid || !DateTime.fromISO(r.season_end).isValid || r.season_end < r.season_start) throw new Error("Invalid or empty local schedule; existing calendar retained");
   const out = await applySchedule(r, found.register);
   setSetting("pool_file", fileUrl);
   setSetting("pool_file_hash", hash);
