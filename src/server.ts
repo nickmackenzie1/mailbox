@@ -73,7 +73,6 @@ export function createServer() {
       calendar: has.calendar() ? config.caldav.calendar : null,
       sms: has.sms(),
       replyError: schedStatus.lastReplyError,
-      claude: has.claude() ? config.anthropic.model : null,
       local: { model: config.ollama.model, url: config.ollama.url, up: await ollamaUp() },
       lastPoll: schedStatus.lastPoll,
       lastError: schedStatus.lastError,
@@ -82,7 +81,6 @@ export function createServer() {
         todo: count("SELECT COUNT(*) n FROM items WHERE kind IN ('deadline','form','payment','bring') AND status IN ('added','pending') AND done_at IS NULL AND date IS NOT NULL AND date <= date('now','+7 days')"),
         waiting: count("SELECT COUNT(*) n FROM emails WHERE status = 'waiting'"),
         errors: count("SELECT COUNT(*) n FROM emails WHERE status = 'error'"),
-        thisMonthClaude: count("SELECT COUNT(*) n FROM emails WHERE engine LIKE '%claude' AND created_at >= date('now','start of month')"),
         thisMonthLocal: count("SELECT COUNT(*) n FROM emails WHERE engine = 'local' AND created_at >= date('now','start of month')"),
       },
     };
@@ -108,7 +106,7 @@ export function createServer() {
   }));
 
   app.post("/api/emails/:id/reprocess", h(async (req) => {
-    const engine = req.body?.engine === "claude" || req.body?.engine === "local" ? req.body.engine : undefined;
+    const engine = req.body?.engine === "local" ? req.body.engine : undefined;
     await reprocess(id(req), engine);
   }));
 
