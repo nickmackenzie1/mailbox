@@ -103,7 +103,7 @@ async function refreshStatus() {
     const dot = (ok, warn, label) => `<span class="dot ${ok ? "ok" : warn ? "warn" : "bad"}" title="${esc(label)}"></span>`;
     $("#health").innerHTML =
       dot(!!s.inbox && !s.lastError, false, s.lastError ? "Inbox: " + s.lastError : s.inbox ? "Inbox OK" : "Inbox not set up") +
-      dot(s.local.up, !!s.claude, s.local.up ? "Box AI up" : "Box AI unreachable") +
+      dot(s.local.up, false, s.local.up ? "Box AI up" : "Box AI unreachable") +
       dot(!!s.calendar, false, s.calendar ? "Calendar OK" : "Calendar not set up") +
       dot(s.sms && !s.replyError, false, s.replyError ? "Texts: " + s.replyError : s.sms ? "Texts OK" : "Texts not set up");
     for (const [id, n] of [["#reviewCount", s.counts.review], ["#todoCount", s.counts.todo]]) {
@@ -321,11 +321,10 @@ async function openMail(id) {
     </div>` : ""}
     <div class="row center">
       <button class="btn" value="local">Read again on the box</button>
-      <button class="btn" value="claude">Read again with Claude</button>
       <button class="btn primary" value="close">Close</button>
     </div>
     <p class="hint" style="text-align:center">Reading again takes its events off the calendar first, then redoes them.</p>`, (v) => {
-    if (v === "local" || v === "claude") act(async () => { toast("Reading…"); await api(`/emails/${id}/reprocess`, { body: { engine: v } }); }, "Done");
+    if (v === "local") act(async () => { toast("Reading…"); await api(`/emails/${id}/reprocess`, { body: { engine: v } }); }, "Done");
   });
   body.querySelectorAll("[data-item]").forEach(b=>b.onclick=()=>{ $("#dlg").close(); openEvent(e.items.find(i=>String(i.id)===b.dataset.item)); });
   body.querySelectorAll("[data-rule-kid]").forEach((b) => (b.onclick = () => {
@@ -353,9 +352,8 @@ async function renderSetup() {
       <div class="stat"><div class="k">Inbox</div>${s.lastError ? `<div class="v bad">${esc(s.lastError)}</div>` : v(s.inbox, s.inbox)}</div>
       <div class="stat"><div class="k">Calendar</div>${v(s.calendar, `iCloud · “${s.calendar}”`)}</div>
       <div class="stat"><div class="k">Box AI</div><div class="v ${s.local.up ? "ok" : "bad"}">${s.local.up ? "up" : "unreachable"}<br><span class="meta">${esc(s.local.model.replace("hf.co/", "").split(":").pop())}</span></div></div>
-      <div class="stat"><div class="k">Claude</div>${v(s.claude, s.claude)}</div>
       <div class="stat"><div class="k">Texts</div>${s.replyError ? `<div class="v bad">${esc(s.replyError)}</div>` : v(s.sms, "Twilio ready")}</div>
-      <div class="stat"><div class="k">This month</div><div class="v">${s.counts.thisMonthLocal} on the box · ${s.counts.thisMonthClaude} by Claude</div></div>
+      <div class="stat"><div class="k">This month</div><div class="v">${s.counts.thisMonthLocal} on the box</div></div>
     </div>
     <div class="row center"><button class="btn" id="checkNow">Check mail now</button><button class="btn" id="cals">Find my calendars</button></div>
 
@@ -385,7 +383,7 @@ async function renderSetup() {
 
     <h2 class="section-title">Pool</h2>
     <div class="card">
-      <p class="meta" style="text-align:center">Family drop-in swims from the township's schedule go on their own iCloud calendar, so you can show or hide them on your phones. The page is checked daily, and a new season's schedule is read automatically (by Claude, since it's a picture).</p>
+      <p class="meta" style="text-align:center">Family drop-in swims from the township's schedule go on their own iCloud calendar, so you can show or hide them on your phones. The page is checked daily, and a new season's schedule is read automatically using local OCR and Ollama.</p>
       ${check("pool_on", "Keep the swim schedule on a calendar")}
       <div class="two">
         <div><label>Calendar</label><input type="text" id="poolCal" value="${esc(settings.pool_calendar)}"></div>
@@ -417,9 +415,7 @@ async function renderSetup() {
     <form class="card" id="settings">
       <label>Who reads the emails</label>
       <select name="ai_mode">
-        <option value="hybrid" ${settings.ai_mode === "hybrid" ? "selected" : ""}>The box first, Claude for flyers / unsure / box down</option>
         <option value="local" ${settings.ai_mode === "local" ? "selected" : ""}>Only the box (waits if it's off)</option>
-        <option value="claude" ${settings.ai_mode === "claude" ? "selected" : ""}>Only Claude</option>
       </select>
       <div class="two">
         <div><label>Wait for the box (minutes)</label><input type="number" min="0" name="local_wait_minutes" value="${esc(settings.local_wait_minutes)}"></div>
