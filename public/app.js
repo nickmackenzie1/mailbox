@@ -365,6 +365,8 @@ async function renderSetup() {
       <div class="row center"><button class="btn primary" id="addKid">Add a kid</button></div>
     </div>
 
+    <h2 class="section-title">Phone notifications</h2>
+    <div class="card"><p class="meta">Enable on each family device. Requires trusted HTTPS and, on iPhone, installation on the home screen.</p><div class="row"><button class="btn primary" id="pushEnable">Enable on this device</button><button class="btn" id="pushTest">Test</button><button class="btn ghost" id="pushDisable">Disable here</button></div><p class="hint" id="pushStatus"></p></div>
     <h2 class="section-title">School news website</h2>
     <div class="card"><p class="meta">Checks recent articles every two hours. New calendar items go to Check.</p>
     <label>Public HTTPS news archive</label><div class="row"><input id="newsUrl" type="url" value="${esc(settings.news_url || "")}" placeholder="https://school.example/news/"><button class="btn primary" id="saveNews">Save</button></div>
@@ -459,6 +461,22 @@ async function renderSetup() {
   view.querySelectorAll("[data-dr]").forEach((b) => (b.onclick = () => act(() => api("/rules/" + b.dataset.dr, { method: "DELETE" }), "Removed")));
   $("#addPerson").onclick = () => personDialog({ alerts: 1, digests: 1 });
   $("#testText").onclick = () => act(() => api("/messages/test", { body: {} }), "Test sent");
+  const pushReg = async () => {
+    if (!window.isSecureContext || !("serviceWorker" in navigator) || !("PushManager" in window)) throw new Error("Open Mailbox over trusted HTTPS; on iPhone add it to your home screen first.");
+    await navigator.serviceWorker.register("/sw.js");
+    return navigator.serviceWorker.ready;
+  };
+  $("#pushEnable").onclick = async () => { try {
+    if (!("Notification" in window)) throw new Error("Notifications unavailable");
+    if (await Notification.requestPermission() !== "granted") throw new Error("Notification permission not granted");
+    const reg = await pushReg(), info = await api("/push");
+    if (!info.enabled) throw new Error("Set UI_PASSWORD on the server first");
+    const key = Uint8Array.from(atob(info.key.replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(info.key.length/4)*4,"=")), c=>c.charCodeAt(0));
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+    await api("/push/subscribe",{body:sub.toJSON()}); toast("Notifications enabled");
+  } catch(e) { toast(e.message); } };
+  $("#pushDisable").onclick = async () => { try { const sub=await (await pushReg()).pushManager.getSubscription(); if(sub){await api("/push/unsubscribe",{body:{endpoint:sub.endpoint}});await sub.unsubscribe();} toast("Notifications disabled"); } catch(e){toast(e.message);} };
+  $("#pushTest").onclick = () => act(()=>api("/push/test",{body:{}}),r=>`Push accepted: ${r.sent}; failed: ${r.failed}`);
   $("#saveNews").onclick = () => act(() => api("/settings", { method: "PUT", body: { news_url: $("#newsUrl").value } }), "Saved school news source");
   $("#feedSync").onclick = () => act(async () => {
     await api("/settings", { method: "PUT", body: { school_feed_url: $("#feedUrl").value, school_feed_others: $("#feedOthers").value } });
