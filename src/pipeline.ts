@@ -110,6 +110,29 @@ export async function processEmail(id: number, force?: Engine): Promise<void> {
     }
 
     const { result, tokensIn, tokensOut } = out!;
+    let reviewIn = 0, reviewOut = 0;
+    // Review readable mail locally before committing any calendar changes.
+    if (engine === "local" && !hints.schoolYear) {
+      try {
+        const review = await withLocal(mail, prep, kids, known, { ...hints, review: result });
+        reviewIn = review.tokensIn; reviewOut = review.tokensOut;
+        const key = (i: Extraction["items"][number]) => [i.kind, i.title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""), i.date, i.kid?.toLowerCase()].join("|");
+        const seen = new Set(result.items.map(key));
+        let recovered = 0;
+        for (const item of review.result.items) {
+          const k = key(item);
+          if (seen.has(k)) continue;
+          seen.add(k);
+          // Recovered dated items must be reviewed by a parent, not auto-added.
+          result.items.push({ ...item, confidence: 0, same_as: null, notes: ["Recovered by second AI pass; verify against original email.", item.notes].filter(Boolean).join(" ") });
+          recovered++;
+        }
+        if (recovered) { result.relevant = true; result.summary += " Additional details recovered by verification; check the extracted items."; }
+        note += `; verification complete (${recovered} additional)`;
+      } catch {
+        note += "; verification unavailable";
+      }
+    }
     db.prepare(
       `UPDATE emails SET summary = ?, kids = ?, category = ?, relevant = ?, urgency = ?, status = ?, error = NULL,
         engine = ?, engine_note = ?, tokens_in = ?, tokens_out = ? WHERE id = ?`,
@@ -122,8 +145,8 @@ export async function processEmail(id: number, force?: Engine): Promise<void> {
       result.relevant ? "processed" : "ignored",
       engine,
       note,
-      tokensIn,
-      tokensOut,
+      tokensIn + reviewIn,
+      tokensOut + reviewOut,
       id,
     );
     log("pipeline", `#${id} read by ${engine}: ${result.summary}`);
@@ -151,7 +174,9 @@ async function act(emailId: number, r: Extraction, senderKid: string | null = nu
     let reason: string | null = null;
     let replaces: number | null = null;
 
-    if (!i.date || i.kind === "info") {
+    if (!i.date && i.kind !== "info") {
+      reason = "Missing date — check the original email";
+    } else if (i.kind === "info") {
       status = "info";
     } else if (old && sameWhen(old, i)) {
       status = "duplicate";
