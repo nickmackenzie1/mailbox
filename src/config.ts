@@ -31,10 +31,6 @@ export const config = {
     pollSeconds: num("POLL_SECONDS", 120),
   },
 
-  anthropic: {
-    apiKey: env("ANTHROPIC_API_KEY"),
-    model: env("CLAUDE_MODEL", "claude-sonnet-5-5"),
-  },
 
   ollama: {
     url: env("OLLAMA_URL", "http://host.containers.internal:11434"),
@@ -58,7 +54,6 @@ export const config = {
 
 export const has = {
   imap: () => !!(config.imap.user && config.imap.password),
-  claude: () => !!config.anthropic.apiKey,
   ollama: () => !!(config.ollama.url && config.ollama.model),
   calendar: () => !!(config.caldav.user && config.caldav.password),
   sms: () => !!(config.twilio.accountSid && config.twilio.authToken && config.twilio.from),
