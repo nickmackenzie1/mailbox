@@ -130,8 +130,8 @@ addColumn("messages", "to_phone", "TEXT");          // set for a reply to one pe
 export const TODO_KINDS = ["deadline", "form", "payment", "bring", "registration"];
 
 export const DEFAULT_SETTINGS: Record<string, string> = {
-  ai_mode: "hybrid",            // hybrid = local first, Claude for images/unsure/box down · local · claude
-  local_wait_minutes: "15",     // in hybrid, how long an email waits for the box before Claude takes it
+  ai_mode: "local",
+  local_wait_minutes: "15", // legacy setting; no cloud fallback
   auto_add_confidence: "0.8",   // items at or above this go straight to the calendar
   alerts_on: "1",
   quiet_start: "21:00",          // alerts that arrive in quiet hours wait until quiet_end
