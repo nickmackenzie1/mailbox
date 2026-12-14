@@ -17,7 +17,7 @@ const rawPath = (id: number) => path.join(rawDir, `${id}.eml`);
 const MAX_ATTEMPTS = 4;
 
 /** A new email arrived: keep a copy, then read it. */
-export async function ingest(mail: IncomingEmail, source: "email" | "upload" | "school-year" = "email"): Promise<number> {
+export async function ingest(mail: IncomingEmail, source: "email" | "upload" | "school-year" | "website" = "email"): Promise<number> {
   const info = db
     .prepare("INSERT INTO emails (message_id, from_name, from_addr, subject, received_at, body_text, source) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(mail.messageId, mail.fromName, mail.fromAddr?.toLowerCase() ?? null, mail.subject, mail.receivedAt, mail.text.slice(0, 200_000), source);
@@ -150,7 +150,7 @@ export async function processEmail(id: number, force?: Engine): Promise<void> {
       id,
     );
     log("pipeline", `#${id} read by ${engine}: ${result.summary}`);
-    if (result.relevant) await act(id, result, hints.senderKid);
+    if (result.relevant) await act(id, result, hints.senderKid, email.source === "website");
   } catch (e) {
     db.prepare("UPDATE emails SET status = 'error', error = ? WHERE id = ?").run(errMsg(e), id);
     log("pipeline", `#${id} failed:`, errMsg(e));
@@ -161,7 +161,7 @@ function sameWhen(a: { date: string | null; start_time: string | null }, b: { da
   return a.date === b.date && (a.start_time ?? "") === (b.start_time ?? "");
 }
 
-async function act(emailId: number, r: Extraction, senderKid: string | null = null) {
+async function act(emailId: number, r: Extraction, senderKid: string | null = null, reviewOnly = false) {
   const insert = db.prepare(
     `INSERT INTO items (email_id, kind, title, kid, date, start_time, end_date, end_time, location, notes, amount, confidence, replaces_item_id, status, review_reason, no_school, repeat_until)
      VALUES (@email_id, @kind, @title, @kid, @date, @start_time, @end_date, @end_time, @location, @notes, @amount, @confidence, @replaces_item_id, @status, @review_reason, @no_school, @repeat_until)`,
@@ -198,6 +198,7 @@ async function act(emailId: number, r: Extraction, senderKid: string | null = nu
       reason = `Not sure (${Math.round(i.confidence * 100)}%) — check the date, time or kid`;
     }
 
+    if (reviewOnly && (status === "add" || status === "update")) { status = "pending"; reason = "Website announcement — confirm before adding"; }
     const row = {
       email_id: emailId, kind: i.kind, title: i.title, kid: i.kid ?? senderKid, date: i.date, start_time: i.start_time,
       end_date: i.end_date, end_time: i.end_time, location: i.location, notes: i.notes, amount: i.amount,
@@ -223,7 +224,7 @@ async function act(emailId: number, r: Extraction, senderKid: string | null = nu
     if (it.status === "added" && it.start_time && it.kind === "event") await checkConflict(it).catch(() => null);
   }
 
-  if (r.urgency !== "none" && r.alert_text && getSetting("alerts_on") === "1") {
+  if (!reviewOnly && r.urgency !== "none" && r.alert_text && getSetting("alerts_on") === "1") {
     const items = created.map((x) => getItem(x)!).filter(Boolean);
     queue("alert", r.alert_text + replyHints(items), emailId, { urgent: r.urgency === "urgent" });
   }
