@@ -130,9 +130,9 @@ export function createServer() {
   };
   app.get("/api/briefing", h(() => {
     const since = DateTime.now().minus({days: 7}).toUTC().toISO()!;
-    const counts = db.prepare("SELECT status, COUNT(*) AS count FROM emails WHERE julianday(received_at) >= julianday(?) AND source = 'email' GROUP BY status").all(since);
-    const notices = db.prepare("SELECT i.id,i.email_id,i.title,i.kid,i.notes,e.subject,e.from_name,e.received_at FROM items i JOIN emails e ON e.id=i.email_id WHERE i.status='info' AND e.source='email' AND julianday(e.received_at)>=julianday(?) ORDER BY e.received_at DESC,i.id DESC LIMIT 30").all(since);
-    const recent = db.prepare("SELECT id,subject,summary,from_name,received_at FROM emails WHERE status='processed' AND source='email' AND julianday(received_at)>=julianday(?) ORDER BY received_at DESC LIMIT 8").all(since);
+    const counts = db.prepare("SELECT status, COUNT(*) AS count FROM emails WHERE julianday(received_at) >= julianday(?) AND source IN ('email','website') GROUP BY status").all(since);
+    const notices = db.prepare("SELECT i.id,i.email_id,i.title,i.kid,i.notes,e.subject,e.from_name,e.received_at FROM items i JOIN emails e ON e.id=i.email_id WHERE i.status='info' AND e.source IN ('email','website') AND julianday(e.received_at)>=julianday(?) ORDER BY e.received_at DESC,i.id DESC LIMIT 30").all(since);
+    const recent = db.prepare("SELECT id,subject,summary,from_name,received_at FROM emails WHERE status='processed' AND source IN ('email','website') AND julianday(received_at)>=julianday(?) ORDER BY received_at DESC LIMIT 8").all(since);
     return {counts,notices,recent};
   }));
   app.get("/api/items", h((req) => {
