@@ -1,3 +1,4 @@
+import { sendPush, pushCount } from "./push.js";
 import { DateTime } from "luxon";
 import { config, has } from "./config.js";
 import { db, getSetting, type Recipient } from "./db.js";
@@ -60,6 +61,11 @@ export async function flush() {
     const people = m.to_phone
       ? ([{ name: "you", phone: m.to_phone }] as Recipient[])
       : (db.prepare(`SELECT * FROM recipients WHERE ${col} = 1`).all() as Recipient[]);
+    const push = !m.to_phone && m.kind !== "reply" && pushCount() ? await sendPush(m.body) : {sent:0,failed:0};
+    if (!config.dryRun && !has.sms() && (push.sent || push.failed)) {
+      db.prepare("UPDATE messages SET status=?, error=?, sent_at=datetime('now') WHERE id=?").run(push.sent ? "sent" : "failed", push.failed ? `${push.failed} push deliveries failed` : null,m.id);
+      continue;
+    }
     if (config.dryRun || !has.sms()) {
       log("sms", config.dryRun ? "DRY RUN" : "not set up", `→ ${people.map((p) => p.name).join(", ") || "nobody"}:`, m.body);
       db.prepare("UPDATE messages SET status = 'dry-run', sent_at = datetime('now') WHERE id = ?").run(m.id);
