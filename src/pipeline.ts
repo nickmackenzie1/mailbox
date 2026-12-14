@@ -169,22 +169,29 @@ async function act(emailId: number, r: Extraction, senderKid: string | null = nu
   const created: number[] = [];
 
   for (const i of r.items) {
-    const old = i.same_as ? (db.prepare("SELECT * FROM items WHERE id = ?").get(i.same_as) as ItemRow | undefined) : undefined;
+    const kid = i.kid ?? senderKid;
+    const suggested = i.same_as ? (db.prepare("SELECT * FROM items WHERE id = ? AND status IN ('added','pending')").get(i.same_as) as ItemRow | undefined) : undefined;
+    const exact = i.date ? (db.prepare("SELECT * FROM items WHERE date = ? AND kind = ? AND lower(trim(title)) = lower(trim(?)) AND coalesce(kid, '') = coalesce(?, '') AND status IN ('added','pending') ORDER BY status = 'added' DESC, id LIMIT 1").get(i.date, i.kind, i.title, kid) as ItemRow | undefined) : undefined;
+    const old = exact ?? (suggested && suggested.kind === i.kind && (suggested.kid ?? null) === kid ? suggested : undefined);
     let status = "pending";
     let reason: string | null = null;
     let replaces: number | null = null;
 
-    if (!i.date && i.kind !== "info") {
+    if (i.date && (i.repeat_weekly_until ?? i.end_date ?? i.date) < DateTime.now().setZone(config.tz).toISODate()! && i.kind !== "info") {
+      status = "duplicate";
+      reason = "Historical item — no calendar action";
+    } else if (!i.date && i.kind !== "info") {
       reason = "Missing date — check the original email";
     } else if (i.kind === "info") {
       status = "info";
-    } else if (old && sameWhen(old, i)) {
+    } else if (old && sameWhen(old, i) && (!i.end_time || old.end_time === i.end_time) && (!i.end_date || old.end_date === i.end_date) && (!i.location || old.location === i.location)) {
       status = "duplicate";
       reason = `Same as #${old.id} (${old.title})`;
     } else if (old) {
       replaces = old.id;
       reason = `Looks like a change to #${old.id} "${old.title}" (was ${old.date}${old.start_time ? " " + old.start_time : ""})`;
-      status = i.confidence >= threshold() && old.status === "added" ? "update" : "pending";
+      // Changes to an existing appointment require review; never silently overwrite complementary details.
+      status = "pending";
     } else if (i.confidence >= threshold()) {
       status = "add";
     } else {
