@@ -365,6 +365,10 @@ async function renderSetup() {
       <div class="row center"><button class="btn primary" id="addKid">Add a kid</button></div>
     </div>
 
+    <h2 class="section-title">School news website</h2>
+    <div class="card"><p class="meta">Checks recent articles every two hours. New calendar items go to Check.</p>
+    <label>Public HTTPS news archive</label><div class="row"><input id="newsUrl" type="url" value="${esc(settings.news_url || "")}" placeholder="https://school.example/news/"><button class="btn primary" id="saveNews">Save</button></div>
+    <p class="hint">${esc(settings.news_last_check || "Not checked yet")}${settings.news_error ? " · " + esc(settings.news_error) : ""}</p></div>
     <h2 class="section-title">School calendar</h2>
     <div class="card">
       <p class="meta" style="text-align:center">PA days, holidays and breaks go on the calendar as “No school”, and the morning text tells you. Checked every night, so changes follow.</p>
@@ -455,6 +459,7 @@ async function renderSetup() {
   view.querySelectorAll("[data-dr]").forEach((b) => (b.onclick = () => act(() => api("/rules/" + b.dataset.dr, { method: "DELETE" }), "Removed")));
   $("#addPerson").onclick = () => personDialog({ alerts: 1, digests: 1 });
   $("#testText").onclick = () => act(() => api("/messages/test", { body: {} }), "Test sent");
+  $("#saveNews").onclick = () => act(() => api("/settings", { method: "PUT", body: { news_url: $("#newsUrl").value } }), "Saved school news source");
   $("#feedSync").onclick = () => act(async () => {
     await api("/settings", { method: "PUT", body: { school_feed_url: $("#feedUrl").value, school_feed_others: $("#feedOthers").value } });
     return api("/school-year/sync", { body: {} });
