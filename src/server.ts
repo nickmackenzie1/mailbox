@@ -1,3 +1,4 @@
+import { pushPublicKey, subscribe, unsubscribe, pushCount, sendPush } from "./push.js";
 import express, { type Request, type Response, type NextFunction } from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,6 +61,10 @@ export function createServer() {
   app.use(express.json({ limit: "1mb" }));
   app.use(express.static(path.join(here, "..", "public")));
 
+  app.get("/api/push", h(() => ({key:pushPublicKey, devices:pushCount(), enabled:!!config.uiPassword})));
+  app.post("/api/push/subscribe", h(req => { subscribe({endpoint:req.body.endpoint,p256dh:req.body.keys?.p256dh,auth:req.body.keys?.auth}); }));
+  app.post("/api/push/unsubscribe", h(req => { if(!config.uiPassword) throw new Error("Authentication required"); unsubscribe(req.body.endpoint); }));
+  app.post("/api/push/test", h(() => sendPush("Mailbox notifications are working!")));
   app.get("/api/status", h(async () => {
     const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
     return {
