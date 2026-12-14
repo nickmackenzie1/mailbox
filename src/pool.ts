@@ -188,20 +188,31 @@ export async function applySchedule(r: Read, register: string | null) {
 export async function syncPool(force = false) {
   const page = getSetting("pool_page_url");
   if (!page) return null;
-  const html = await (await fetch(page, { signal: AbortSignal.timeout(30_000) })).text();
+  const pageResponse = await fetch(page, { signal: AbortSignal.timeout(30_000) });
+  if (!pageResponse.ok) throw new Error(`pool page said ${pageResponse.status}`);
+  const html = await pageResponse.text();
   const found = findSchedule(html, page);
   const fileUrl = found.pdf ?? found.image;
   if (!fileUrl) throw new Error("couldn't find a schedule on the page");
   setSetting("pool_last_check", new Date().toISOString());
-  if (!force && fileUrl === getSetting("pool_file")) return { unchanged: true, season: found.season };
+
 
   const res = await fetch(fileUrl, { signal: AbortSignal.timeout(60_000) });
   if (!res.ok) throw new Error(`schedule file said ${res.status}`);
   const data = Buffer.from(await res.arrayBuffer());
+  if (!data.length || data.length > 20 * 1024 * 1024) throw new Error("Invalid schedule file size");
+  if (found.pdf && data.subarray(0,5).toString() !== "%PDF-") throw new Error("Schedule link did not return a PDF");
+  const hash = crypto.createHash("sha256").update(data).digest("hex");
+  if (!force && hash === getSetting("pool_file_hash")) {
+    setSetting("pool_file", fileUrl);
+    setSetting("pool_register", found.register ?? "");
+    return { unchanged: true, season: found.season };
+  }
   const kind = found.pdf ? "pdf" : "image";
   const r = await readSchedule({ url: fileUrl, data, kind, mediaType: res.headers.get("content-type") || "image/jpeg" }, found.season);
   const out = await applySchedule(r, found.register);
   setSetting("pool_file", fileUrl);
+  setSetting("pool_file_hash", hash);
   setSetting("pool_register", found.register ?? "");
   log("pool", `schedule ${out.season}: ${out.added} family swims on the calendar (of ${out.total} sessions)`);
   return out;
