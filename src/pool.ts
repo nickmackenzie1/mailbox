@@ -3,7 +3,7 @@
 //   1. check the drop-in page daily for the current schedule file,
 //   2. when it changes, read it locally (PDF if there is one, else the image),
 //   3. write the family swims as weekly repeating events until the season ends.
-import { extractText, getDocumentProxy } from "unpdf";
+import { documentText } from "./ocr.js";
 import crypto from "node:crypto";
 import { DateTime } from "luxon";
 import { config, has } from "./config.js";
@@ -79,23 +79,17 @@ export function findSchedule(html: string, pageUrl: string) {
 
 async function readSchedule(file: { url: string; data: Buffer; kind: "pdf" | "image"; mediaType: string }, season: string | null): Promise<Read> {
   let content = "Read the weekly swim schedule. Match each session to its weekday column. Return only explicitly supported dates and times. Today: "+DateTime.now().setZone(config.tz).toISODate()+". Season label: "+(season ?? "unknown");
-  let images: string[] | undefined;
-  if (file.kind === "pdf") {
-    const doc = await getDocumentProxy(new Uint8Array(file.data));
-    const extracted = await extractText(doc,{mergePages:true});
-    if (extracted.text.trim().length < 200) throw new Error("PDF needs local OCR; use the schedule image instead");
-    content += "\nPDF text (verify weekday associations; do not guess):\n"+extracted.text;
-  } else images = [file.data.toString("base64")];
-  const res = await fetch(new URL("/api/chat",config.ollama.url),{method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(600000),body:JSON.stringify({model:images ? (process.env.OLLAMA_VISION_MODEL || config.ollama.model) : config.ollama.model,stream:false,think:false,format:SCHEMA,options:{temperature:0,num_ctx:config.ollama.numCtx},messages:[{role:"user",content,images}]})});
+  content += "\nDocument text and layout (OCR x is horizontal, y is vertical; group by weekday column):\n"+await documentText(file.data,file.kind==="pdf");
+  const res = await fetch(new URL("/api/chat",config.ollama.url),{method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(600000),body:JSON.stringify({model:config.ollama.model,stream:false,think:false,format:SCHEMA,options:{temperature:0,num_ctx:config.ollama.numCtx},messages:[{role:"user",content}]})});
   if(!res.ok) throw new Error("Local schedule reader HTTP "+res.status);
   const json = await res.json() as {message?:{content?:string}};
   const r = JSON.parse(json.message?.content ?? "") as Read;
   const ok = /^\d{4}-\d{2}-\d{2}$/;
-  if (!ok.test(r.season_start) || !ok.test(r.season_end)) throw new Error("couldn't tell what dates the schedule covers");
+  if (!ok.test(r.season_start) || !ok.test(r.season_end) || !DateTime.fromISO(r.season_start).isValid || !DateTime.fromISO(r.season_end).isValid || r.season_end < r.season_start || !Array.isArray(r.sessions) || !r.sessions.length) throw new Error("couldn't tell what dates the schedule covers");
   return {
     ...r,
     closed_dates: (r.closed_dates ?? []).filter((d) => ok.test(d)),
-    sessions: (r.sessions ?? []).filter((x) => x.weekday >= 1 && x.weekday <= 7 && /^\d{2}:\d{2}$/.test(x.start_time) && /^\d{2}:\d{2}$/.test(x.end_time)),
+    sessions: (r.sessions ?? []).filter((x) => x.weekday >= 1 && x.weekday <= 7 && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x.start_time) && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x.end_time) && x.start_time < x.end_time),
   };
 }
 
