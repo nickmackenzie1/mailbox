@@ -10,6 +10,7 @@ async function twilioSend(to: string, body: string): Promise<string> {
   const { accountSid, authToken, from } = config.twilio;
   const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`, {
     method: "POST",
+    signal: AbortSignal.timeout(15000),
     headers: {
       Authorization: "Basic " + Buffer.from(`${accountSid}:${authToken}`).toString("base64"),
       "Content-Type": "application/x-www-form-urlencoded",
@@ -67,7 +68,7 @@ export async function flush() {
       continue;
     }
     if (config.dryRun || !has.sms()) {
-      log("sms", config.dryRun ? "DRY RUN" : "not set up", `→ ${people.map((p) => p.name).join(", ") || "nobody"}:`, m.body);
+      log("sms", config.dryRun ? "DRY RUN" : "not set up", `→ ${people.length} recipient(s); ${m.kind}`);
       db.prepare("UPDATE messages SET status = 'dry-run', sent_at = datetime('now') WHERE id = ?").run(m.id);
       continue;
     }
@@ -96,7 +97,7 @@ export async function fetchInbound(since: string): Promise<{ sid: string; from: 
   url.searchParams.set("To", from);
   url.searchParams.set("DateSent>", since.slice(0, 10));
   url.searchParams.set("PageSize", "50");
-  const res = await fetch(url, { headers: { Authorization: "Basic " + Buffer.from(`${accountSid}:${authToken}`).toString("base64") } });
+  const res = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { Authorization: "Basic " + Buffer.from(`${accountSid}:${authToken}`).toString("base64") } });
   if (!res.ok) throw new Error(`Twilio said ${res.status}`);
   const json = (await res.json()) as { messages?: { sid: string; from: string; body: string; date_sent: string; direction: string }[] };
   return (json.messages ?? [])
