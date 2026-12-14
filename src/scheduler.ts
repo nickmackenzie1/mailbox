@@ -8,6 +8,7 @@ import { dailyDigest, weeklyDigest, morningText } from "./digest.js";
 import { pollReplies } from "./replies.js";
 import { eventTitle } from "./calendar.js";
 import { syncSchoolFeed } from "./schoolyear.js";
+import { syncNews } from "./news-sync.js";
 import { syncPool } from "./pool.js";
 import { log, errMsg } from "./log.js";
 
@@ -142,5 +143,7 @@ export function start() {
   setTimeout(tick, 3000);
   setInterval(tick, every);
   setInterval(minute, 60_000);
+  setTimeout(() => void syncNews(), 15000);
+  setInterval(() => void syncNews(), 60_000);
   log("scheduler", `checking mail every ${every / 1000}s, texts every minute`);
 }
