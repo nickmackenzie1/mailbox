@@ -1,6 +1,7 @@
 import { pushPublicKey, subscribe, unsubscribe, pushCount, sendPush } from "./push.js";
 import express, { type Request, type Response, type NextFunction } from "express";
 import path from "node:path";
+import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { DateTime } from "luxon";
 import { config, has } from "./config.js";
@@ -18,6 +19,7 @@ import { LDSB_2026_27 } from "./seed/ldsb-2026-27.js";
 import { syncPool, syncPoolFromUpload } from "./pool.js";
 import { tick, status as schedStatus } from "./scheduler.js";
 import { errMsg } from "./log.js";
+import { backupNow, backupDir } from "./backup.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -49,14 +51,30 @@ function withItems(emails: EmailRow[]) {
 export function createServer() {
   const app = express();
 
+  // For the container health check: no password, says nothing about the family.
+  app.get("/healthz", (_req, res) => res.type("text").send("ok"));
+
   if (config.uiPassword) {
+    const want = crypto.createHash("sha256").update(config.uiPassword).digest();
     app.use((req: Request, res: Response, next: NextFunction) => {
-      const [, b64] = (req.headers.authorization ?? "").split(" ");
-      const [, pass] = Buffer.from(b64 ?? "", "base64").toString().split(":");
-      if (pass === config.uiPassword) return next();
+      const [scheme, b64] = (req.headers.authorization ?? "").split(" ");
+      const decoded = scheme === "Basic" ? Buffer.from(b64 ?? "", "base64").toString() : "";
+      // Everything after the first colon is the password (passwords may contain colons).
+      const pass = decoded.includes(":") ? decoded.slice(decoded.indexOf(":") + 1) : "";
+      const got = crypto.createHash("sha256").update(pass).digest();
+      if (crypto.timingSafeEqual(got, want)) return next();
       res.set("WWW-Authenticate", 'Basic realm="Mailbox"').status(401).send("Password needed");
     });
   }
+
+  // Changes must come from Mailbox's own page. Its requests carry an X-Mailbox header, which another
+  // website can't add without the browser asking first (and Mailbox never says yes), so a page
+  // elsewhere can't quietly approve items or upload a fake email while you're signed in.
+  app.use("/api", (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+    if (req.get("X-Mailbox") === "1") return next();
+    res.status(403).json({ error: "Request didn't come from the Mailbox page" });
+  });
 
   app.use(express.json({ limit: "1mb" }));
   app.use(express.static(path.join(here, "..", "public")));
@@ -192,11 +210,11 @@ export function createServer() {
   // ── Sender rules (learned from your fixes, or set from an email)
   app.get("/api/rules", h(() => db.prepare("SELECT * FROM sender_rules ORDER BY sender").all()));
   app.post("/api/rules", h((req) => {
-    const { sender, kid = null, ignore = false } = req.body ?? {};
+    const { sender, kid = null, ignore = false, trusted = false } = req.body ?? {};
     if (!sender) throw new Error("sender needed");
-    db.prepare("INSERT INTO sender_rules (sender, kid, ignore) VALUES (?, ?, ?) ON CONFLICT(sender) DO UPDATE SET kid = excluded.kid, ignore = excluded.ignore").run(
-      String(sender).toLowerCase().trim(), kid || null, ignore ? 1 : 0,
-    );
+    db.prepare(
+      "INSERT INTO sender_rules (sender, kid, ignore, trusted) VALUES (?, ?, ?, ?) ON CONFLICT(sender) DO UPDATE SET kid = COALESCE(excluded.kid, kid), ignore = excluded.ignore, trusted = MAX(trusted, excluded.trusted)",
+    ).run(String(sender).toLowerCase().trim(), kid || null, ignore ? 1 : 0, ignore ? 0 : 1);
   }));
   app.delete("/api/rules/:id", h((req) => void db.prepare("DELETE FROM sender_rules WHERE id = ?").run(id(req))));
 
@@ -257,6 +275,10 @@ export function createServer() {
     for (const [k, v] of Object.entries(req.body ?? {})) if (k in DEFAULT_SETTINGS) setSetting(k, String(v));
     return allSettings();
   }));
+
+  // ── Backup
+  app.post("/api/backup", h(async () => ({ file: await backupNow() })));
+  app.get("/api/backup", h(() => ({ dir: backupDir(), last: allSettings().last_backup_at ?? null, error: allSettings().last_backup_error || null })));
 
   // ── Texts
   app.get("/api/messages", h(() => db.prepare("SELECT * FROM messages ORDER BY id DESC LIMIT 100").all()));

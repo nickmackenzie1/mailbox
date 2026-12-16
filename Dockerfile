@@ -17,5 +17,5 @@ COPY package.json ./
 COPY public ./public
 VOLUME /data
 EXPOSE 8686
-HEALTHCHECK --interval=60s --timeout=5s CMD node -e "fetch('http://localhost:8686/api/settings').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HEALTHCHECK --interval=60s --timeout=5s CMD node -e "fetch('http://localhost:8686/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "dist/index.js"]

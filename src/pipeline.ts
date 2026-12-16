@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DateTime } from "luxon";
 import { config, has } from "./config.js";
-import { db, getSetting, ruleFor, TODO_KINDS, type EmailRow, type ItemRow, type Kid } from "./db.js";
+import { db, getSetting, ruleFor, senderKnown, trustSender, TODO_KINDS, type EmailRow, type ItemRow, type Kid } from "./db.js";
 import { parseRaw, type IncomingEmail } from "./mail.js";
 import { prepare, withLocal, ollamaUp, type Extraction, type KnownItem } from "./extract.js";
 import { putEvent, deleteEvent, eventTitle } from "./calendar.js";
@@ -54,6 +54,9 @@ export async function processEmail(id: number, force?: Engine): Promise<void> {
     return;
   }
   const hints = { senderKid: rule?.kid ?? null, schoolYear: email.source === "school-year" };
+  // Anyone can email the Mailbox address. Until you've approved something from a sender,
+  // their mail can't put things on the calendar or text you its own words.
+  const untrusted = email.source === "email" && getSetting("trust_new_senders") !== "trust" && !senderKnown(email.from_addr);
 
   try {
     const mail = await parseRaw(fs.readFileSync(rawPath(id)));
@@ -110,7 +113,7 @@ export async function processEmail(id: number, force?: Engine): Promise<void> {
       id,
     );
     log("pipeline", `#${id} read by ${engine}: ${result.summary}`);
-    if (result.relevant) await act(id, result, hints.senderKid, email.source === "website");
+    if (result.relevant) await act(id, result, hints.senderKid, email.source === "website", untrusted ? email.from_addr ?? "unknown sender" : null);
   } catch (e) {
     db.prepare("UPDATE emails SET status = 'error', error = ? WHERE id = ?").run(errMsg(e), id);
     log("pipeline", `#${id} failed:`, errMsg(e));
@@ -121,7 +124,7 @@ function sameWhen(a: { date: string | null; start_time: string | null }, b: { da
   return a.date === b.date && (a.start_time ?? "") === (b.start_time ?? "");
 }
 
-async function act(emailId: number, r: Extraction, senderKid: string | null = null, reviewOnly = false) {
+async function act(emailId: number, r: Extraction, senderKid: string | null = null, reviewOnly = false, newSender: string | null = null) {
   const insert = db.prepare(
     `INSERT INTO items (email_id, kind, title, kid, date, start_time, end_date, end_time, location, notes, amount, confidence, replaces_item_id, status, review_reason, no_school, repeat_until)
      VALUES (@email_id, @kind, @title, @kid, @date, @start_time, @end_date, @end_time, @location, @notes, @amount, @confidence, @replaces_item_id, @status, @review_reason, @no_school, @repeat_until)`,
@@ -159,6 +162,7 @@ async function act(emailId: number, r: Extraction, senderKid: string | null = nu
     }
 
     if (reviewOnly && (status === "add" || status === "update")) { status = "pending"; reason = "Website announcement — confirm before adding"; }
+    if (newSender && (status === "add" || status === "update")) { status = "pending"; reason = `New sender (${newSender}) — add this once and their mail is trusted from then on`; }
     const row = {
       email_id: emailId, kind: i.kind, title: i.title, kid: i.kid ?? senderKid, date: i.date, start_time: i.start_time,
       end_date: i.end_date, end_time: i.end_time, location: i.location, notes: i.notes, amount: i.amount,
@@ -185,8 +189,14 @@ async function act(emailId: number, r: Extraction, senderKid: string | null = nu
   }
 
   if (!reviewOnly && r.urgency !== "none" && r.alert_text && getSetting("alerts_on") === "1") {
-    const items = created.map((x) => getItem(x)!).filter(Boolean);
-    queue("alert", r.alert_text + replyHints(items), emailId, { urgent: r.urgency === "urgent" });
+    if (newSender) {
+      // Don't text a stranger's words (could be a phishing link). Just say there's something to look at.
+      const domain = newSender.includes("@") ? newSender.split("@")[1] : newSender;
+      queue("alert", `Mailbox: a new sender (${domain}) sent something that may need you. Open Mailbox → Check.`, emailId, { urgent: r.urgency === "urgent" });
+    } else {
+      const items = created.map((x) => getItem(x)!).filter(Boolean);
+      queue("alert", r.alert_text + replyHints(items), emailId, { urgent: r.urgency === "urgent" });
+    }
   }
 }
 
@@ -216,6 +226,7 @@ export async function approve(itemId: number) {
   if (!item.date) throw new Error("needs a date first");
   const email = getEmail(item.email_id);
   const old = item.replaces_item_id ? getItem(item.replaces_item_id) : undefined;
+  if (email.source === "email") trustSender(email.from_addr); // you approved their mail
 
   if (old && old.status === "added" && old.cal_url) {
     const where = await putEvent({ ...item, cal_uid: old.cal_uid, cal_url: old.cal_url, cal_etag: old.cal_etag }, email);

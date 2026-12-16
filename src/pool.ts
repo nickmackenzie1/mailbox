@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import { DateTime } from "luxon";
 import { config, has } from "./config.js";
 import { db, getSetting, setSetting } from "./db.js";
-import { putIcs, deleteUrl, icsText, icsFold } from "./calendar.js";
+import { putIcs, deleteUrl, icsText, icsFold, localStamp, vtimezone } from "./calendar.js";
 import { log, errMsg } from "./log.js";
 
 db.exec(`
@@ -117,7 +117,7 @@ function sessionIcs(s: Omit<PoolSession, "id" | "on_calendar" | "cal_url">, uid:
   const exdates = closed
     .map((d) => DateTime.fromISO(`${d}T${s.start_time}`, { zone: config.tz }))
     .filter((d) => d.weekday === s.weekday && d >= start)
-    .map(utc);
+    .map(localStamp);
   const notes = [
     s.note,
     s.pool,
@@ -127,12 +127,13 @@ function sessionIcs(s: Omit<PoolSession, "id" | "on_calendar" | "cal_url">, uid:
   ].filter(Boolean).join("\n");
   const title = s.type.replace(/\bswims?\b/i, "swim").replace(/^(.)/, (c) => c.toUpperCase());
   const lines = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//the House//Mailbox//EN", "CALSCALE:GREGORIAN", "BEGIN:VEVENT",
-    `UID:${uid}`, `DTSTAMP:${utc(DateTime.now())}`, `DTSTART:${utc(start)}`, `DTEND:${utc(end)}`,
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//the House//Mailbox//EN", "CALSCALE:GREGORIAN", ...vtimezone(), "BEGIN:VEVENT",
+    `UID:${uid}`, `DTSTAMP:${utc(DateTime.now())}`,
+    `DTSTART;TZID=${config.tz}:${localStamp(start)}`, `DTEND;TZID=${config.tz}:${localStamp(end)}`,
     `RRULE:FREQ=WEEKLY;UNTIL=${until}`,
-    ...(exdates.length ? [`EXDATE:${exdates.join(",")}`] : []),
+    ...(exdates.length ? [`EXDATE;TZID=${config.tz}:${exdates.join(",")}`] : []),
     `SUMMARY:${icsText(title + (s.note && /toonie|sensory/i.test(s.note) ? ` (${s.note})` : ""))}`,
-    `LOCATION:${icsText(s.pool || PLACE)}`,
+    ...(s.pool || PLACE ? [`LOCATION:${icsText(s.pool || PLACE)}`] : []),
     `DESCRIPTION:${icsText(notes)}`,
     "TRANSP:TRANSPARENT",
     "END:VEVENT", "END:VCALENDAR",

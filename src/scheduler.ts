@@ -10,6 +10,7 @@ import { eventTitle } from "./calendar.js";
 import { syncSchoolFeed } from "./schoolyear.js";
 import { syncNews } from "./news-sync.js";
 import { syncPool } from "./pool.js";
+import { nightlyBackup } from "./backup.js";
 import { log, errMsg } from "./log.js";
 
 let mailBusy = false;
@@ -55,6 +56,7 @@ export async function minute() {
     registrations();
     await schoolFeed();
     await poolSchedule();
+    await nightlyBackup();
     await flush();
   } catch (e) {
     log("scheduler", "minute failed:", errMsg(e));

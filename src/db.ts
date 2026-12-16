@@ -124,7 +124,10 @@ addColumn("recipients", "caldav_password", "TEXT"); // app-specific password
 addColumn("recipients", "calendars", "TEXT");       // comma list of their calendars to check; blank = all
 addColumn("items", "ext_uid", "TEXT");      // id from an imported calendar feed, so re-syncs update instead of duplicating
 addColumn("messages", "urgent", "INTEGER NOT NULL DEFAULT 0");
-addColumn("messages", "to_phone", "TEXT");          // set for a reply to one person; null = everyone
+addColumn("messages", "to_phone", "TEXT");
+addColumn("sender_rules", "trusted", "INTEGER NOT NULL DEFAULT 0"); // you've approved mail from this sender
+addColumn("messages", "retries", "INTEGER NOT NULL DEFAULT 0"); // failed sends are retried with a growing wait
+addColumn("messages", "next_try_at", "TEXT");                    // ISO time; null = send now          // set for a reply to one person; null = everyone
 
 /** Kinds that are things to do (get a checkbox, nudges, DONE by text). */
 export const TODO_KINDS = ["deadline", "form", "payment", "bring", "registration"];
@@ -149,6 +152,7 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   news_url: "", // public school news archive
   school_feed_url: "", // school calendar, re-checked nightly
   school_feed_others: "check",   // other school events (meetings, webinars): check = ask in Check · skip = ignore
+  trust_new_senders: "check",    // mail from a sender you haven't approved before: check = Check only, no texts · trust = treat like any other
   pool_on: "1",                  // keep the drop-in swim schedule on its own calendar
   pool_page_url: "",
   pool_calendar: "Pool",         // iCloud calendar for swims (make it and share it, like Kids)
@@ -189,7 +193,7 @@ export type Recipient = {
   id: number; name: string; phone: string; alerts: number; digests: number;
   caldav_user: string | null; caldav_password: string | null; calendars: string | null;
 };
-export type SenderRule = { id: number; sender: string; kid: string | null; ignore: number };
+export type SenderRule = { id: number; sender: string; kid: string | null; ignore: number; trusted: number };
 
 /** Which rule applies to an address: exact address beats @domain. */
 export function ruleFor(addr: string | null): SenderRule | undefined {
@@ -198,4 +202,28 @@ export function ruleFor(addr: string | null): SenderRule | undefined {
   const domain = "@" + a.split("@")[1];
   return (db.prepare("SELECT * FROM sender_rules WHERE sender = ?").get(a) ??
     db.prepare("SELECT * FROM sender_rules WHERE sender = ?").get(domain)) as SenderRule | undefined;
+}
+
+// One-time, for databases from before sender trust existed: anyone whose mail already made it onto
+// the calendar is trusted, so turning this on doesn't send all of your usual mail to Check.
+if (!db.prepare("SELECT 1 FROM settings WHERE key = 'senders_backfilled'").get()) {
+  db.exec(`
+    INSERT INTO sender_rules (sender, trusted)
+      SELECT DISTINCT lower(e.from_addr), 1 FROM emails e JOIN items i ON i.email_id = e.id
+      WHERE e.source = 'email' AND e.from_addr IS NOT NULL AND i.status = 'added'
+    ON CONFLICT(sender) DO UPDATE SET trusted = 1;
+    INSERT INTO settings (key, value) VALUES ('senders_backfilled', '1');
+  `);
+}
+
+/** Has this sender been approved (or given a rule) before? */
+export function senderKnown(addr: string | null): boolean {
+  const r = ruleFor(addr);
+  return !!r && !r.ignore;
+}
+
+/** Mark a sender's address as trusted (after you approve something from them). */
+export function trustSender(addr: string | null) {
+  if (!addr) return;
+  db.prepare("INSERT INTO sender_rules (sender, trusted) VALUES (?, 1) ON CONFLICT(sender) DO UPDATE SET trusted = 1 WHERE ignore = 0").run(addr.toLowerCase());
 }

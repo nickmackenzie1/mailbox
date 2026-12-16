@@ -6,7 +6,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 async function api(path, opts = {}) {
   const res = await fetch("/api" + path, {
     method: opts.method || (opts.body !== undefined || opts.raw ? "POST" : "GET"),
-    headers: opts.raw ? opts.headers || {} : { "Content-Type": "application/json" },
+    headers: { "X-Mailbox": "1", ...(opts.raw ? opts.headers || {} : { "Content-Type": "application/json" }) },
     body: opts.raw ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
   });
   const json = await res.json().catch(() => ({}));
@@ -316,6 +316,7 @@ async function openMail(id) {
     ${e.from_addr ? `<label>Mail from ${esc(e.from_addr)}</label>
     <div class="seg">
       ${kids.map((k) => `<button type="button" class="btn" data-rule-kid="${esc(k.name)}">Always ${esc(k.name)}</button>`).join("")}
+      <button type="button" class="btn" data-rule-trust="${esc(e.from_addr)}">Trust this sender</button>
       <button type="button" class="btn" data-rule-ignore="${esc(e.from_addr)}">Always ignore</button>
       <button type="button" class="btn" data-rule-ignore="${esc(domain)}">Ignore all of ${esc(domain)}</button>
     </div>` : ""}
@@ -327,6 +328,10 @@ async function openMail(id) {
     if (v === "local") act(async () => { toast("Reading…"); await api(`/emails/${id}/reprocess`, { body: { engine: v } }); }, "Done");
   });
   body.querySelectorAll("[data-item]").forEach(b=>b.onclick=()=>{ $("#dlg").close(); openEvent(e.items.find(i=>String(i.id)===b.dataset.item)); });
+  body.querySelectorAll("[data-rule-trust]").forEach((b) => (b.onclick = () => {
+    $("#dlg").close();
+    act(() => api("/rules", { body: { sender: b.dataset.ruleTrust } }), `Mail from ${b.dataset.ruleTrust} is trusted now`);
+  }));
   body.querySelectorAll("[data-rule-kid]").forEach((b) => (b.onclick = () => {
     $("#dlg").close();
     act(() => api("/rules", { body: { sender: e.from_addr, kid: b.dataset.ruleKid } }), `Mail from ${e.from_addr} is always about ${b.dataset.ruleKid}`);
@@ -354,8 +359,9 @@ async function renderSetup() {
       <div class="stat"><div class="k">Box AI</div><div class="v ${s.local.up ? "ok" : "bad"}">${s.local.up ? "up" : "unreachable"}<br><span class="meta">${esc(s.local.model.replace("hf.co/", "").split(":").pop())}</span></div></div>
       <div class="stat"><div class="k">Texts</div>${s.replyError ? `<div class="v bad">${esc(s.replyError)}</div>` : v(s.sms, "Twilio ready")}</div>
       <div class="stat"><div class="k">This month</div><div class="v">${s.counts.thisMonthLocal} on the box</div></div>
+      <div class="stat"><div class="k">Backup</div>${settings.last_backup_error ? `<div class="v bad">${esc(settings.last_backup_error)}</div>` : `<div class="v ${settings.last_backup_at ? "ok" : "off"}">${settings.last_backup_at ? esc(new Date(settings.last_backup_at).toLocaleString()) : "not yet"}</div>`}</div>
     </div>
-    <div class="row center"><button class="btn" id="checkNow">Check mail now</button><button class="btn" id="cals">Find my calendars</button></div>
+    <div class="row center"><button class="btn" id="checkNow">Check mail now</button><button class="btn" id="cals">Find my calendars</button><button class="btn" id="backupNow">Back up now</button></div>
 
     <h2 class="section-title">Kids</h2>
     <div class="card">
@@ -421,6 +427,12 @@ async function renderSetup() {
         <div><label>Wait for the box (minutes)</label><input type="number" min="0" name="local_wait_minutes" value="${esc(settings.local_wait_minutes)}"></div>
         <div><label>Auto-add when this sure (0–1)</label><input type="number" min="0" max="1" step="0.05" name="auto_add_confidence" value="${esc(settings.auto_add_confidence)}"></div>
       </div>
+      <label>Mail from a sender you haven't approved before</label>
+      <select name="trust_new_senders">
+        <option value="check" ${settings.trust_new_senders !== "trust" ? "selected" : ""}>Send to Check, no texts with its wording (safer)</option>
+        <option value="trust" ${settings.trust_new_senders === "trust" ? "selected" : ""}>Treat it like any other mail</option>
+      </select>
+      <p class="hint">Approving anything from a sender trusts them from then on.</p>
       ${check("alerts_on", "Text right away when something's due soon")}
       <div class="two">${time("quiet_start", "Quiet from")}${time("quiet_end", "Until")}</div>
       <div class="two">${time("urgent_from", "Snow days & closures can text from")}<div><label>Registration heads-up (min before)</label><input type="number" min="0" name="registration_lead_minutes" value="${esc(settings.registration_lead_minutes)}"></div></div>
@@ -438,7 +450,7 @@ async function renderSetup() {
 
     <h2 class="section-title">Senders</h2>
     <div class="card">
-      ${rules.map((r) => `<div class="list-row"><div><b>${esc(r.sender)}</b><div class="meta">${r.ignore ? "always ignored" : "always about " + esc(r.kid)}</div></div><button class="btn ghost" data-dr="${r.id}">Remove</button></div>`).join("") || `<p class="meta" style="text-align:center">None yet. Mailbox learns these when you fix which kid an email was about, or set them from an email in Mail.</p>`}
+      ${rules.map((r) => `<div class="list-row"><div><b>${esc(r.sender)}</b><div class="meta">${r.ignore ? "always ignored" : r.kid ? "trusted · always about " + esc(r.kid) : "trusted"}</div></div><button class="btn ghost" data-dr="${r.id}">Remove</button></div>`).join("") || `<p class="meta" style="text-align:center">None yet. Mailbox learns these when you fix which kid an email was about, or set them from an email in Mail.</p>`}
     </div>
 
     <h2 class="section-title">Recent texts</h2>
@@ -447,6 +459,7 @@ async function renderSetup() {
       ...texts.slice(0, 15).map((m) => ({ at: m.created_at, html: `<span class="chip">${esc(m.kind)}</span><span class="chip">${esc(m.status)}</span>\n${esc(m.body)}${m.error ? `\n<span style="color:var(--bad)">${esc(m.error)}</span>` : ""}` })),
     ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 15).map((x) => `<div class="msg">${x.html}</div>`).join("") || `<p class="meta" style="text-align:center">None yet.</p>`}</div>`;
 
+  $("#backupNow").onclick = () => act(() => api("/backup", { body: {} }), (r) => "Saved " + r.file.split("/").pop());
   $("#checkNow").onclick = () => act(() => api("/check-now", { body: {} }), "Checked");
   $("#cals").onclick = async () => { try { toast("Calendars: " + (await api("/calendars")).join(", ")); } catch (e) { toast(e.message, true); } };
   $("#addKid").onclick = () => kidDialog({});

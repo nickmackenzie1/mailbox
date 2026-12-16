@@ -92,6 +92,16 @@ Open `http://YOUR_SERVER_IP:8686` (or add `mailbox.example.invalid` to Caddy). I
 
 Leave `DRY_RUN=1` for the first few days. Everything still gets read and shows up in the app, but nothing touches the calendar and texts are only logged. When the results look right, set `DRY_RUN=0` and restart.
 
+Set `UI_PASSWORD` and use Mailbox through Caddy over HTTPS. Without a password, anything on your network can change it, and Ask and phone notifications need one. The container health check uses `/healthz`, which needs no password.
+
+### 7. Backups
+Every night after 3am, Mailbox saves a copy of its database and keeps the last 14. By default the copies go in `data/backups`, which is on the same disk, so point them at the NAS instead:
+1. On the NAS, make a shared folder (e.g. `mailbox-backups`) and allow NFS from the box's IP, read/write.
+2. On the box, mount it like the photos share, e.g. at `/var/mnt/mailbox-backups`.
+3. In the compose file, add the volume `/var/mnt/mailbox-backups:/backups`. In `.env`, add `BACKUP_DIR=/backups`.
+
+The NAS's own offsite backup then covers it. Setup shows the last backup and has a **Back up now** button. To restore, stop Mailbox, copy a backup over `data/mailbox.db`, and start it again.
+
 ## Trying it on an email
 
 - **In the app:** go to Mail and drop a saved `.eml` on the box at the top. In Gmail, *⋮ → Download message* saves one.
@@ -109,6 +119,9 @@ npm run dev          # http://localhost:8686
 npm run typecheck
 ```
 Pushing to `main` builds `ghcr.io/nickmackenzie1/mailbox:latest`.
+
+## New senders
+Anyone can email the Mailbox address, so mail from a sender you haven't approved before can't add to the calendar or text you its own words. Its items go to **Check**. If it looks urgent, you get a plain "a new sender sent something, open Check" text. Approve anything from that sender, or tap **Trust this sender** on the email, and their mail works normally from then on. Senders whose mail was already on your calendar are trusted automatically. To turn this off, go to Setup → How it works → "Treat it like any other mail".
 
 ## Privacy notes
 - Kids' details stay in this app's database. Keep them to first names, school, grade, teacher and teams.

@@ -48,11 +48,29 @@ export function queue(kind: Kind, body: string, emailId: number | null = null, o
   );
 }
 
-/** Send whatever is waiting, unless it's quiet hours (tests always go). */
+/** Waits before retrying a failed send: 2, 5, 10, then 20 minutes. Then it's marked failed. */
+const RETRY_MINUTES = [2, 5, 10, 20];
+
+type Queued = { id: number; kind: Kind; body: string; urgent: number; to_phone: string | null; retries: number; email_id: number | null };
+
+/** A send didn't get through: try again later, or give up after the last retry. */
+function retryLater(m: Queued, error: string) {
+  if (m.retries < RETRY_MINUTES.length) {
+    const next = new Date(Date.now() + RETRY_MINUTES[m.retries] * 60_000).toISOString();
+    db.prepare("UPDATE messages SET retries = retries + 1, next_try_at = ?, error = ? WHERE id = ?").run(next, error, m.id);
+    log("sms", `send failed, retry ${m.retries + 1} of ${RETRY_MINUTES.length} in ${RETRY_MINUTES[m.retries]} min`);
+  } else {
+    db.prepare("UPDATE messages SET status = 'failed', error = ?, sent_at = datetime('now') WHERE id = ?").run(error, m.id);
+    log("sms", "gave up after retries");
+  }
+}
+
+/** Send whatever is waiting, unless it's quiet hours (tests always go). Failed sends are retried. */
 export async function flush() {
-  const waiting = db.prepare("SELECT * FROM messages WHERE status = 'queued' ORDER BY id").all() as {
-    id: number; kind: Kind; body: string; urgent: number; to_phone: string | null;
-  }[];
+  const now = new Date().toISOString();
+  const waiting = db
+    .prepare("SELECT * FROM messages WHERE status = 'queued' AND (next_try_at IS NULL OR next_try_at <= ?) ORDER BY id")
+    .all(now) as Queued[];
   if (!waiting.length) return;
   const quiet = inQuietHours();
   const early = urgentAllowed();
@@ -62,30 +80,54 @@ export async function flush() {
     const people = m.to_phone
       ? ([{ name: "you", phone: m.to_phone }] as Recipient[])
       : (db.prepare(`SELECT * FROM recipients WHERE ${col} = 1`).all() as Recipient[]);
-    const push = !m.to_phone && m.kind !== "reply" && pushCount() ? await sendPush(m.body) : {sent:0,failed:0};
-    if (!config.dryRun && !has.sms() && (push.sent || push.failed)) {
-      db.prepare("UPDATE messages SET status=?, error=?, sent_at=datetime('now') WHERE id=?").run(push.sent ? "sent" : "failed", push.failed ? `${push.failed} push deliveries failed` : null,m.id);
-      continue;
-    }
-    if (config.dryRun || !has.sms()) {
-      log("sms", config.dryRun ? "DRY RUN" : "not set up", `→ ${people.length} recipient(s); ${m.kind}`);
+
+    if (config.dryRun) {
+      log("sms", "DRY RUN", `→ ${people.length} recipient(s); ${m.kind}`);
       db.prepare("UPDATE messages SET status = 'dry-run', sent_at = datetime('now') WHERE id = ?").run(m.id);
       continue;
     }
-    const errors: string[] = [];
+
+    // Phone notifications go once, on the first try; texts are the channel that gets retried.
+    const push = !m.to_phone && m.kind !== "reply" && m.retries === 0 && pushCount() ? await sendPush(m.body) : { sent: 0, failed: 0 };
+
+    if (!has.sms()) {
+      if (push.sent) {
+        db.prepare("UPDATE messages SET status = 'sent', error = ?, sent_at = datetime('now') WHERE id = ?").run(push.failed ? `${push.failed} push deliveries failed` : null, m.id);
+      } else if (push.failed) {
+        // Push-only setup and every device failed: retry the push.
+        const again = m.retries > 0 ? await sendPush(m.body) : push;
+        if (again.sent) db.prepare("UPDATE messages SET status = 'sent', sent_at = datetime('now') WHERE id = ?").run(m.id);
+        else retryLater(m, `${again.failed} push deliveries failed`);
+      } else {
+        log("sms", "not set up", `→ ${people.length} recipient(s); ${m.kind}`);
+        db.prepare("UPDATE messages SET status = 'dry-run', sent_at = datetime('now') WHERE id = ?").run(m.id);
+      }
+      continue;
+    }
+
+    const failed: { p: Recipient; error: string }[] = [];
     for (const p of people) {
       try {
         await twilioSend(p.phone, m.body);
       } catch (e) {
-        errors.push(`${p.name}: ${errMsg(e)}`);
+        failed.push({ p, error: errMsg(e) });
       }
     }
-    db.prepare("UPDATE messages SET status = ?, error = ?, sent_at = datetime('now') WHERE id = ?").run(
-      errors.length && errors.length === people.length ? "failed" : "sent",
-      errors.join("; ") || null,
-      m.id,
-    );
-    if (errors.length) log("sms", "send problems:", errors.join("; "));
+    const summary = failed.map((f) => `${f.p.name}: ${f.error}`).join("; ");
+    if (!failed.length) {
+      db.prepare("UPDATE messages SET status = 'sent', error = NULL, sent_at = datetime('now') WHERE id = ?").run(m.id);
+    } else if (failed.length === people.length) {
+      retryLater(m, summary);
+    } else {
+      // Some got it: mark this one sent, and retry just the people who didn't.
+      db.prepare("UPDATE messages SET status = 'sent', error = ?, sent_at = datetime('now') WHERE id = ?").run(summary, m.id);
+      for (const f of failed) {
+        db.prepare(
+          "INSERT INTO messages (kind, body, email_id, urgent, to_phone, retries, next_try_at, error) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+        ).run(m.kind, m.body, m.email_id, m.urgent, f.p.phone, new Date(Date.now() + RETRY_MINUTES[0] * 60_000).toISOString(), f.error);
+      }
+      log("sms", `${failed.length} of ${people.length} didn't get it; retrying them`);
+    }
   }
 }
 
