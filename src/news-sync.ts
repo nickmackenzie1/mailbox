@@ -17,7 +17,7 @@ export async function syncNews() {
     if (!links.length) throw new Error("No recognizable news links");
     for (const url of links.slice(0, 2)) {
       const a = article(await publicHtml(url));
-      const date = a.date ? new Date(a.date.replace(/\\s+\\+0000 UTC$/, "Z").replace(" ", "T")) : new Date(NaN);
+      const date = a.date ? new Date(a.date.replace(/\s+\+0000 UTC$/, "Z").replace(" ", "T")) : new Date(NaN);
       if (!Number.isFinite(date.getTime()) || Date.now() - date.getTime() > 14 * 86400_000) continue;
       const id = createHash("sha256").update(url.href + a.hash).digest("hex") + "@website.invalid";
       if (db.prepare("SELECT 1 FROM emails WHERE message_id = ?").get("<" + id + ">")) continue;

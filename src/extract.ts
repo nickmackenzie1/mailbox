@@ -102,15 +102,26 @@ export async function prepare(mail: IncomingEmail): Promise<Prepared> {
     if (size > MAX_ATTACHMENT_BYTES) {
       p.used.push({ ...base, used: false, note: "too big" });
     } else if (a.contentType === "application/pdf" || a.filename.toLowerCase().endsWith(".pdf")) {
-      const text = await documentText(a.content,true);
-      p.pdfs.push({filename:a.filename,data:a.content,text,scanned:false});
-      p.used.push({...base,used:true,note:"Local document extraction / OCR"});
+      // One unreadable attachment must not sink the whole email: note it and keep going.
+      try {
+        const text = await documentText(a.content,true);
+        p.pdfs.push({filename:a.filename,data:a.content,text,scanned:false});
+        p.used.push({...base,used:true,note:"Local document extraction / OCR"});
+      } catch (e) {
+        p.pdfs.push({filename:a.filename,data:a.content,text:"",scanned:true});
+        p.used.push({...base,used:false,note:"couldn't read: "+(e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0,160)});
+      }
     } else if ((IMAGE_TYPES as readonly string[]).includes(a.contentType)) {
       // tiny images are logos, signatures and tracking pixels
       if (size > 15_000) {
-        const text = await documentText(a.content,false);
-        p.pdfs.push({filename:a.filename,data:a.content,text,scanned:false});
-        p.used.push({...base,used:true,note:"Local image OCR"});
+        try {
+          const text = await documentText(a.content,false);
+          p.pdfs.push({filename:a.filename,data:a.content,text,scanned:false});
+          p.used.push({...base,used:true,note:"Local image OCR"});
+        } catch {
+          // Photos and banners usually have no text — skip quietly.
+          p.used.push({...base,used:false,note:"no readable text (photo?)"});
+        }
       } else p.used.push({ ...base, used: false, note: "logo/small image" });
     } else if (a.contentType === "text/calendar" || a.filename.toLowerCase().endsWith(".ics")) {
       p.calendars.push({ filename: a.filename, text: a.content.toString("utf8").slice(0, 20000) });
@@ -170,7 +181,7 @@ export async function withLocal(mail: IncomingEmail, prep: Prepared, kids: Kid[]
   let attachments = "";
   for (const pdf of prep.pdfs) {
     attachments += pdf.scanned
-      ? `\n\n[PDF attachment "${pdf.filename}" is a scan with no readable text — mention it in the summary and don't guess its contents.]`
+      ? `\n\n[Attachment "${pdf.filename}" couldn't be read — mention in the summary that it needs a look, and don't guess its contents.]`
       : `\n\nPDF attachment "${pdf.filename}":\n${pdf.text.slice(0, 40000)}`;
   }
   for (const img of prep.images) attachments += `\n\n[Image attachment "${img.filename}" — you can't see it; don't guess what it says.]`;
